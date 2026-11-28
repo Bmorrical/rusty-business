@@ -691,6 +691,37 @@ test('the gate runs every test there is, so a release waits on all of them', () 
   }
 });
 
+// Git on Windows changes a text file's line endings on checkout, unless
+// .gitattributes says otherwise. The app's Rust tests read its sources as
+// text and look for "\n", and Release builds the Windows installer from the
+// same files, so every checkout holds the bytes the repository does.
+test('every text file checks out with plain line endings, on Windows too', () => {
+  const rules = readFileSync(path.join(REPO, '.gitattributes'), 'utf8')
+    .split('\n')
+    .filter((line) => line.trim() && !line.startsWith('#'));
+  assert.equal(rules[0], '* text=auto eol=lf', '.gitattributes does not start by keeping every text file at LF');
+  for (const rule of rules) {
+    assert.doesNotMatch(rule, /crlf/i, `.gitattributes: "${rule}" checks a file out with Windows line endings`);
+  }
+
+  // Git's own word on each file: what it holds in the repository, and the
+  // rule it checks the file out by.
+  const kept = execFileSync('git', ['ls-files', '--eol'], { cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => /^i\/(\S*)\s+w\/\S*\s+attr\/(.*?)\s*\t(.*)$/.exec(line));
+  assert.ok(kept.length > 0 && kept.every(Boolean), 'git no longer says how each file is kept');
+  for (const [, inRepository, rule, file] of kept) {
+    assert.ok(
+      ['lf', 'none', '-text'].includes(inRepository),
+      `${file} is in the repository with Windows line endings`,
+    );
+    if (inRepository !== '-text') {
+      assert.match(rule, /^text(=auto)? eol=lf$/, `${file} could check out with Windows line endings`);
+    }
+  }
+});
+
 test('a Makefile target is read with what it runs first and its own commands', () => {
   const makefile = ['all: one two ## Both', '\techo all', '', 'one: ## One', '\techo one', '\techo again', 'two:', ''].join('\n');
   assert.deepEqual(target(makefile, 'all'), { before: ['one', 'two'], commands: ['echo all'] });
