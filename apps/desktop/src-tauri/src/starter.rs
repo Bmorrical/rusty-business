@@ -1275,6 +1275,8 @@ mod tests {
         }
     }
 
+    // The Mac's folders, spelled with a Mac's PATH, which Windows reads another way.
+    #[cfg(unix)]
     #[test]
     fn the_program_is_looked_for_in_order() {
         let home = scratch().join("home");

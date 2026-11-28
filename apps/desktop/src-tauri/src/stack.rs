@@ -1316,6 +1316,8 @@ mod tests {
         );
     }
 
+    // The app starts the stack on a Mac and Linux only, and this is spelled with their paths.
+    #[cfg(unix)]
     #[test]
     fn docker_is_looked_for_in_order() {
         // A folder on PATH that is not a full path is passed over, and a
@@ -1351,6 +1353,8 @@ mod tests {
         );
     }
 
+    // The app starts the stack on a Mac and Linux only, and this is spelled with their paths.
+    #[cfg(unix)]
     #[test]
     fn docker_is_told_only_what_it_needs() {
         let shell: HashMap<&str, &str> = [

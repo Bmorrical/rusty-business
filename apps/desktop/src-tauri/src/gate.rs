@@ -106,7 +106,12 @@ impl Gate {
     #[cfg(test)]
     pub fn at(open: bool) -> Self {
         Self {
-            file: PathBuf::from("/nowhere/gate"),
+            // Under a file, where no system can make a folder. On Windows
+            // `/nowhere` is a folder the test could make on the drive.
+            file: std::env::current_exe()
+                .expect("the test's own program")
+                .join("nowhere")
+                .join("gate"),
             state: Arc::new(watch::Sender::new(GateState { open, closures: 0 })),
         }
     }

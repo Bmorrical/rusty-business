@@ -104,11 +104,14 @@ pub fn inside(root: &Path, relative: &str) -> Result<PathBuf, String> {
 }
 
 fn shown(root: &Path, path: &Path) -> String {
+    // A path is shown with forward slashes on every system. A model writes
+    // the paths it was shown back in a tool call's JSON, where a Windows
+    // backslash would start an escape.
     let relative = path
         .strip_prefix(root)
         .unwrap_or(path)
         .to_string_lossy()
-        .to_string();
+        .replace(std::path::MAIN_SEPARATOR, "/");
     if relative.is_empty() {
         ".".to_string()
     } else {

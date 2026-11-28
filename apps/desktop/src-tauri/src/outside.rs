@@ -1473,6 +1473,48 @@ pub fn remove_outside(
 
 #[cfg(test)]
 mod tests {
+    // Brad, 2026-11-28: "wide support for win 10, 11". A key's path is whole
+    // on Windows when it starts with a drive, a share, or the home folder.
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_whole_path_starts_with_a_drive_a_share_or_the_home_folder() {
+        for (given, whole) in [
+            (
+                r"C:\Users\me\.config\xai\key",
+                r"C:\Users\me\.config\xai\key",
+            ),
+            (r" D:/keys/xai ", "D:/keys/xai"),
+            (r"\\server\share\xai-key", r"\\server\share\xai-key"),
+        ] {
+            assert_eq!(
+                checked_path(Engine::Xai, given).unwrap(),
+                PathBuf::from(whole),
+                "{given}"
+            );
+        }
+        if let Some(home) = home() {
+            for given in [r"~\.config\xai\key", "~/.config/xai/key"] {
+                let path = checked_path(Engine::Xai, given).unwrap();
+                assert!(path.is_absolute() && path.starts_with(&home), "{given}");
+            }
+        }
+        // No drive, so not whole: Windows would read these from wherever the
+        // app was started.
+        for given in [
+            "/keys/xai",
+            r"\keys\xai",
+            r"keys\xai",
+            "C:xai-key",
+            "xai-key",
+        ] {
+            assert_eq!(
+                checked_path(Engine::Xai, given).unwrap_err(),
+                Engine::Xai.whole_path(),
+                "{given}"
+            );
+        }
+    }
+
     // Brad, 2026-11-17: "user can add their outside inference, start with
     // Grok and Grok ai. user adds it manually, they will need to provide or
     // specify a path to a key, now, the Rusty Business™ can query Grok for the
@@ -1627,6 +1669,8 @@ mod tests {
         fs::remove_dir_all(&place).unwrap();
     }
 
+    // Spelled with a Mac's and Linux's paths, which are not whole paths on Windows.
+    #[cfg(unix)]
     #[test]
     fn a_key_pasted_where_the_path_goes_is_refused_and_not_kept() {
         let place = folder("pasted");
@@ -3343,6 +3387,8 @@ mod tests {
         fs::remove_dir_all(&place).unwrap();
     }
 
+    // Spelled with a Mac's and Linux's paths, which are not whole paths on Windows.
+    #[cfg(unix)]
     #[test]
     fn a_kept_file_is_read_with_care() {
         let place = folder("kept");
