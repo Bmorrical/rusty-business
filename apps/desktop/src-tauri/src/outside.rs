@@ -68,6 +68,14 @@ const MOST_BYTES: usize = 1_000_000;
 const PATH_MOST: usize = 4096;
 const KEY_FILE_MOST: u64 = 1024;
 
+/// How a whole path starts on this system, as the message that asks for one
+/// says it. Windows takes none that starts with `/`: with no drive, it would
+/// read the path from wherever the app was started.
+#[cfg(windows)]
+const WHOLE_START: &str = r"a drive such as C:\ or with ~\";
+#[cfg(not(windows))]
+const WHOLE_START: &str = "/ or ~/";
+
 /// A key's length, from the shortest to the longest taken. OpenAI's project
 /// keys run past 160 characters.
 const KEY_SHORTEST: usize = 20;
@@ -323,7 +331,7 @@ impl Engine {
 
     fn whole_path(self) -> String {
         format!(
-            "Give the whole path to the file that holds your {} key, starting with / or ~/, not the key itself.",
+            "Give the whole path to the file that holds your {} key, starting with {WHOLE_START}, not the key itself.",
             self.maker()
         )
     }
@@ -1513,6 +1521,19 @@ mod tests {
                 "{given}"
             );
         }
+        // The message that refuses one says how a whole path starts here, and
+        // never to start with /, which was just refused.
+        let message = Engine::Xai.whole_path();
+        assert_eq!(
+            message,
+            r"Give the whole path to the file that holds your xAI key, starting with a drive such as C:\ or with ~\, not the key itself."
+        );
+        assert!(!message.contains("with /"), "{message}");
+        // What it names is taken.
+        assert!(checked_path(Engine::Xai, r"C:\xai-key").is_ok());
+        if home().is_some() {
+            assert!(checked_path(Engine::Xai, r"~\xai-key").is_ok());
+        }
     }
 
     // Brad, 2026-11-17: "user can add their outside inference, start with
@@ -1705,9 +1726,16 @@ mod tests {
                 engine.whole_path()
             );
         }
+        // The message says how a whole path starts on this system.
+        #[cfg(not(windows))]
         assert_eq!(
             OPENAI.whole_path(),
             "Give the whole path to the file that holds your OpenAI key, starting with / or ~/, not the key itself."
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            OPENAI.whole_path(),
+            r"Give the whole path to the file that holds your OpenAI key, starting with a drive such as C:\ or with ~\, not the key itself."
         );
         assert!(
             !place.join("outside.json").exists(),
