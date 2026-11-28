@@ -9,6 +9,7 @@ mod gate;
 mod makers;
 mod models;
 mod outside;
+mod picker;
 mod picture;
 mod projects;
 mod remote;

@@ -24,6 +24,7 @@ The desktop app's Rust code.
 | `sync.rs`     | What two copies of a board come to: what each side changed since the last sync, and the conflicts. It only compares, and touches no file |
 | `cli.rs`      | The `board` command: `import`, `export`, `pull`, `push`, `sync`, and `list`, run in a terminal. The one place a path comes in, typed by the person |
 | `update.rs`   | The notice of a new version: asks GitHub for the newest release, opens this system's file in the browser, and installs it when its signature matches |
+| `picker.rs`   | The system's own picker, on Windows: Windows' own dialog for the files that go with a message, a project's folder, and a picture to check. A Mac's picker is AppleScript's, asked beside each command |
 
 Three rules live in `gate.rs`, each with tests:
 
@@ -216,6 +217,16 @@ and `cli.rs`, each with tests:
 - With conflicts and no side picked, nothing is written. With nothing to
   compare against, nothing is taken away.
 - The program leaves from `main.rs` alone, with what the command came to.
+
+Four more live in `picker.rs`, each with tests:
+
+- The picker only names what was chosen. It opens no file, reads none, and
+  writes none: the command that asked does that, as it does for a file
+  dropped on the window.
+- Only a real file or folder comes back, by its full path.
+- Cancel is an empty answer, never an error.
+- Where no picker can be shown, the command that asked says what to do
+  instead: drop the files, type the folder's path, or drop the picture.
 
 An engine the app starts listens on this computer only, is told to stay
 offline, and is never asked to log what is typed. A stack the app starts

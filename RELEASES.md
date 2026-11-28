@@ -20,6 +20,7 @@ No version went out as 0.1.0, 0.4.0, or 0.8.2.
 
 - **An engine for Windows.** The Windows installer now carries its model engine, llama.cpp's `llama-server`, so there is nothing else to install. It uses a graphics card through Vulkan where the computer has one that can, and the processor alone where it has none, and it runs on older processors too. The three Microsoft C++ libraries it needs come with it.
 - **Install the engine in one click.** A copy on Windows that carries no engine, such as one run from source, offers Install the engine at the foot of the side and on the Installers page under Engine. With the WAN gate on, one click downloads the same pinned file from llama.cpp's releases on GitHub, checks it, and unpacks it for the app to start. Uninstall moves it to the Recycle Bin.
+- **Choose files and folders on Windows.** The paperclip, a project's Choose..., and the picture check's Choose a picture now open Windows' own picker, as they open the Mac's on a Mac. Before, Windows was told to drop the files or type the folder's path. Dropping and typing still work.
 
 **Fixed**
 

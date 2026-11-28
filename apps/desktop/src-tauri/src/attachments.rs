@@ -9,6 +9,8 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use crate::picker;
+
 /// The most of one file's text a message carries: about 15,000 tokens.
 pub const TEXT_LIMIT: usize = 60_000;
 const FILE_LIMIT: u64 = 50_000_000;
@@ -266,11 +268,14 @@ pub async fn read_attachment(path: String) -> Result<Attachment, String> {
 }
 
 /// The system's own picker, for one file or several. Empty when cancelled.
+/// A Mac shows AppleScript's, and Windows its own, through `picker.rs`.
 #[tauri::command]
-pub async fn pick_files() -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+pub async fn pick_files(window: tauri::WebviewWindow) -> Result<Vec<String>, String> {
+    let owner = picker::owner(&window);
+    tauri::async_runtime::spawn_blocking(move || {
         if !cfg!(target_os = "macos") {
-            return Err("Drop the files on the window instead.".to_string());
+            return picker::pick(picker::Ask::Files, owner)
+                .ok_or_else(|| "Drop the files on the window instead.".to_string());
         }
         let script = "set picked to choose file with prompt \"Attach files\" with multiple selections allowed\n\
                       set out to \"\"\n\
