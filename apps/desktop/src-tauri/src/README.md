@@ -55,7 +55,7 @@ Three more live in `models.rs`, each with tests:
   stopped part way, or a GGUF model missing one of its parts, is not counted.
   A projector or a draft model alone is not a model.
 
-Five more live in `starter.rs`, each with tests:
+Six more live in `starter.rs`, each with tests:
 
 - The whole plan is checked before anything starts: the program, a model for
   it to serve, the port, and a place for its log.
@@ -64,6 +64,12 @@ Five more live in `starter.rs`, each with tests:
 - Asking twice changes nothing. There is one engine at most.
 - The app stops only an engine it started, and only when the app quits. It
   asks the engine to stop first, and stops whatever the engine started with it.
+- On Windows, an engine the app started ends when the app's process ends,
+  however it ends: a quit, a crash, Task Manager, or an installer that closes
+  the app. The engine runs in a job that only the app holds, and the system
+  ends the engine, and whatever it started, when the app is gone. So no
+  engine is left to hold its own files open, or its port. Where Windows will
+  not make the job, the engine still starts, and stops when the app quits.
 - `llama-server` is started on 127.0.0.1, offline, one model at a time, with
   the app's models folder, no chat page of its own, and none of its settings
   taken from the app's own.

@@ -17,7 +17,10 @@
 //! - the app stops only an engine it started itself, and only when the app
 //!   quits. One that was already running is never stopped or restarted.
 //!   Stopping one stops what it started in turn, as `llama-server` starts a
-//!   second program for each model it loads.
+//!   second program for each model it loads. On Windows the engine runs in a
+//!   job that only the app holds, so the system ends it, and what it started,
+//!   when the app's process ends in any other way: a crash, Task Manager, or
+//!   an installer that closes the app.
 //!
 //! An engine the app starts listens on this computer only, is told to stay
 //! offline (so it downloads nothing and serves the models already on the
@@ -585,11 +588,32 @@ enum Begun {
     Cannot(String),
 }
 
+/// An engine this app started. On Windows, it comes with the job it runs in.
+struct Ours {
+    child: Child,
+    /// Kept for as long as the engine is, and never read: letting go of it
+    /// is what ends the engine and everything the engine started.
+    #[cfg(windows)]
+    _job: Option<Job>,
+}
+
+impl Ours {
+    /// Takes an engine that has just started. On Windows, it is put in a job
+    /// of its own at once, long before a chat has it start anything.
+    fn of(child: Child) -> Self {
+        Ours {
+            #[cfg(windows)]
+            _job: Job::holding(&child),
+            child,
+        }
+    }
+}
+
 /// The engine this app started, when it has started one, and where that
 /// engine's output goes.
 pub struct Starter {
     log: PathBuf,
-    child: Mutex<Option<Child>>,
+    child: Mutex<Option<Ours>>,
 }
 
 impl Starter {
@@ -600,7 +624,7 @@ impl Starter {
         }
     }
 
-    fn slot(&self) -> MutexGuard<'_, Option<Child>> {
+    fn slot(&self) -> MutexGuard<'_, Option<Ours>> {
         self.child.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -674,8 +698,8 @@ impl Starter {
                 address.port,
             )),
             Step::Start(engine, program) => match self.launch(&engine, &program, address) {
-                Ok(child) => {
-                    *slot = Some(child);
+                Ok(ours) => {
+                    *slot = Some(ours);
                     Begun::Started
                 }
                 Err(reason) => Begun::Cannot(reason),
@@ -684,8 +708,8 @@ impl Starter {
     }
 
     /// Starts the engine's program, set apart from the app, with everything
-    /// it says going to the log.
-    fn launch(&self, engine: &Engine, program: &Path, address: &Address) -> Result<Child, String> {
+    /// it says going to the log. On Windows, it goes into a job of its own.
+    fn launch(&self, engine: &Engine, program: &Path, address: &Address) -> Result<Ours, String> {
         let name = program
             .file_name()
             .and_then(|name| name.to_str())
@@ -702,6 +726,7 @@ impl Starter {
             .stdout(log)
             .stderr(errors)
             .spawn()
+            .map(Ours::of)
             .map_err(|error| format!("The app could not start {name}: {error}."))
     }
 
@@ -733,8 +758,8 @@ impl Starter {
     /// engine at the same address meanwhile.
     fn stop_within(&self, grace: Duration) {
         let mut slot = self.slot();
-        if let Some(mut child) = slot.take() {
-            end(&mut child, grace);
+        if let Some(mut ours) = slot.take() {
+            end(&mut ours.child, grace);
         }
     }
 }
@@ -797,6 +822,67 @@ fn end_tree(child: &Child) {
     .status();
 }
 
+/// A Windows job: a set of programs the system ends together. An engine the
+/// app starts runs in a job of its own, set to end everything in it once the
+/// job's last handle is closed. The app holds the only handle, and Windows
+/// closes it when the app's process ends, however it ends: a quit, a crash,
+/// Task Manager, or an installer that closes the app. So no engine is left
+/// behind to hold its own files open, and its port.
+#[cfg(windows)]
+struct Job(std::os::windows::io::OwnedHandle);
+
+#[cfg(windows)]
+impl Job {
+    /// A new job with `child` in it, and whatever `child` starts from here
+    /// on. None where Windows will not make the job, or will not put `child`
+    /// in it: the engine then runs as it did before there was a job, and
+    /// stops when the app quits.
+    fn holding(child: &Child) -> Option<Job> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_BASIC_LIMIT_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JobObjectExtendedLimitInformation, SetInformationJobObject,
+        };
+
+        // SAFETY: both pointers may be null. With no security attributes, no
+        // program the app starts inherits the handle, and with no name, no
+        // other program can open the job. So the app's handle is the only one.
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if handle.is_null() {
+            return None;
+        }
+        // SAFETY: the handle is open and nothing else owns it, so it is closed
+        // once, when the job is let go of.
+        let job = Job(unsafe { OwnedHandle::from_raw_handle(handle) });
+
+        let limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+            BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
+                LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // SAFETY: the job's handle is open. `limits` is the kind of limits
+        // named, the size given is its own, and it is only read, during the
+        // call.
+        let limited = unsafe {
+            SetInformationJobObject(
+                job.0.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        } != 0;
+        // SAFETY: both handles are open. The job's is owned here, and the
+        // engine's by `child`, which has not been waited for yet.
+        let held = limited
+            && unsafe { AssignProcessToJobObject(job.0.as_raw_handle(), child.as_raw_handle()) }
+                != 0;
+        held.then_some(job)
+    }
+}
+
 impl Drop for Starter {
     fn drop(&mut self) {
         self.stop();
@@ -805,9 +891,9 @@ impl Drop for Starter {
 
 /// True while the engine in the slot is running. One that has stopped is
 /// forgotten, so the next call may start another.
-fn still_running(slot: &mut Option<Child>) -> bool {
+fn still_running(slot: &mut Option<Ours>) -> bool {
     let stopped = match slot.as_mut() {
-        Some(child) => matches!(child.try_wait(), Ok(Some(_))),
+        Some(ours) => matches!(ours.child.try_wait(), Ok(Some(_))),
         None => return false,
     };
     if stopped {
@@ -1174,6 +1260,34 @@ mod tests {
             ".arg(\"/PID\")\n            .arg(child.id().to_string())\n            .arg(\"/T\")\n            .arg(\"/F\")"
         ));
         assert!(code.contains("#[cfg(windows)]\n    end_tree(child);"));
+    }
+
+    #[test]
+    fn on_windows_the_engine_runs_in_a_job_that_ends_with_the_app() {
+        // The job is made on Windows only, so the Mac's tests read it. An app
+        // that is ended at once stops nothing itself: by Task Manager, by a
+        // crash, or by an installer that closes the app before it writes its
+        // files. The engine left behind held its own files open, so a new
+        // version could not replace them, and it held the engine's port.
+        // Windows closes the job with the app, and that ends the engine.
+        let code = code();
+        // No name, and nothing inherits it: the app's handle is the only one.
+        assert!(code.contains("CreateJobObjectW(std::ptr::null(), std::ptr::null())"));
+        assert!(code.contains("LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,"));
+        assert!(
+            code.contains("AssignProcessToJobObject(job.0.as_raw_handle(), child.as_raw_handle())")
+        );
+        // Every engine the app starts goes into a job, and the job is kept
+        // for as long as the engine is.
+        assert!(code.contains(".spawn()\n            .map(Ours::of)"));
+        assert!(code.contains("#[cfg(windows)]\n            _job: Job::holding(&child),"));
+        assert!(code.contains("child: Mutex<Option<Ours>>,"));
+        // The picture engine's starter is the same kind, so it gets the same.
+        assert!(include_str!("vision.rs").contains("pub struct PictureStarter(pub Starter);"));
+        // The calls come from Microsoft's own crate, and on Windows only.
+        assert!(include_str!("../Cargo.toml").contains(
+            "[target.'cfg(windows)'.dependencies]\nwindows-sys = { version = \"0.61\", features = [\"Win32_Security\", \"Win32_System_JobObjects\", \"Win32_System_Threading\"] }"
+        ));
     }
 
     #[test]
@@ -2485,6 +2599,291 @@ mod tests {
                 }),
                 "the engine this test started is stopped"
             );
+        }
+    }
+
+    #[cfg(windows)]
+    mod on_windows {
+        // These start real programs. The stand-in for the engine is a small
+        // batch file. It runs this test program a second time, as the program
+        // llama-server starts for a model. That one holds a port, as an
+        // engine does, notes the port and its own process number, and waits.
+
+        use std::net::TcpListener;
+        use std::thread;
+
+        use super::*;
+
+        /// Set for the run of this test program that plays the app, to the
+        /// folder it works in.
+        const PLAYS_THE_APP: &str = "RUSTY_TEST_PLAYS_THE_APP";
+
+        /// Set for a run of this test program that holds a port, to the file
+        /// it notes the port in.
+        const HOLDS_A_PORT: &str = "RUSTY_TEST_HOLDS_A_PORT";
+
+        /// What this test program is told, to run one stand-in and no test.
+        fn only(stand_in: &str) -> [String; 3] {
+            let (_, module) = module_path!()
+                .split_once("::")
+                .expect("the crate's name comes first");
+            [
+                format!("{module}::{stand_in}"),
+                "--exact".to_string(),
+                "--nocapture".to_string(),
+            ]
+        }
+
+        /// A stand-in for llama-server, in `folder`. The program it starts
+        /// notes its port in the file `port_note` names.
+        fn engine_in(folder: &Path) -> PathBuf {
+            fs::create_dir_all(folder).unwrap();
+            let file = folder.join("llama-server.cmd");
+            // A batch file reads `%%` as one `%`, and reads the lines after
+            // `chcp 65001` as UTF-8, so any folder's name comes through whole.
+            let exe = std::env::current_exe().unwrap();
+            let exe = exe.display().to_string().replace('%', "%%");
+            let script = [
+                "@echo off".to_string(),
+                "chcp 65001 >nul".to_string(),
+                format!("set \"{HOLDS_A_PORT}=%~f0.port\""),
+                format!(
+                    "\"{exe}\" {}",
+                    only("a_program_that_holds_a_port").join(" ")
+                ),
+                String::new(),
+            ];
+            fs::write(&file, script.join("\r\n")).unwrap();
+            file
+        }
+
+        fn port_note(program: &Path) -> PathBuf {
+            PathBuf::from(format!("{}.port", program.display()))
+        }
+
+        /// Starts the stand-in engine in `folder` the way the app starts its
+        /// engine.
+        fn starter_in(folder: &Path) -> (Starter, PathBuf) {
+            let program = engine_in(folder);
+            let starter = Starter::new(folder.join("engine.log"));
+            let address = Address {
+                host: "127.0.0.1".to_string(),
+                port: TcpListener::bind("127.0.0.1:0")
+                    .unwrap()
+                    .local_addr()
+                    .unwrap()
+                    .port(),
+            };
+            let found = Found {
+                engine: Some(Engine::Llama {
+                    models: folder.join("models"),
+                }),
+                program: Some(program.clone()),
+                models: 1,
+            };
+            assert!(matches!(
+                starter.begin(&address, &found, false),
+                Begun::Started
+            ));
+            (starter, program)
+        }
+
+        /// The engine a starter held, taken from it. So the starter stops
+        /// nothing, as an app that is ended at once stops nothing, and only
+        /// the job is left to end the engine. One still running when the
+        /// test ends is stopped the way the app stops one, pass or fail.
+        struct Taken(Ours);
+
+        impl Taken {
+            fn from(starter: &Starter) -> Self {
+                Self(starter.slot().take().expect("the engine just started"))
+            }
+
+            fn running(&mut self) -> bool {
+                matches!(self.0.child.try_wait(), Ok(None))
+            }
+
+            /// Closes the job's handle, as Windows does when the app's
+            /// process ends. True when there was a job to close.
+            fn close_the_job(&mut self) -> bool {
+                self.0._job.take().is_some()
+            }
+
+            /// True once the engine has ended, within a few seconds.
+            fn ended_soon(&mut self) -> bool {
+                let until = Instant::now() + Duration::from_secs(10);
+                while self.running() {
+                    if Instant::now() >= until {
+                        return false;
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                true
+            }
+        }
+
+        impl Drop for Taken {
+            fn drop(&mut self) {
+                if self.running() {
+                    end(&mut self.0.child, Duration::ZERO);
+                }
+            }
+        }
+
+        /// The port noted in `file`, and the process number of the program
+        /// that holds it, once they are noted.
+        fn noted(file: &Path) -> (u16, String) {
+            let until = Instant::now() + Duration::from_secs(60);
+            loop {
+                if let Ok(said) = fs::read_to_string(file)
+                    && said.ends_with('\n')
+                    && let Some((port, process)) = said.trim().split_once(' ')
+                {
+                    return (port.parse().unwrap(), process.to_string());
+                }
+                assert!(Instant::now() < until, "nothing in {}", file.display());
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+
+        /// True while a program on this computer holds `port`.
+        fn held(port: u16) -> bool {
+            someone_answers(&Address {
+                host: "127.0.0.1".to_string(),
+                port,
+            })
+        }
+
+        /// True once nothing holds `port`, within a few seconds.
+        fn let_go_soon(port: u16) -> bool {
+            let until = Instant::now() + Duration::from_secs(10);
+            while held(port) {
+                if Instant::now() >= until {
+                    return false;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            true
+        }
+
+        /// This test program, run a second time to play one stand-in. It is
+        /// ended when the test ends, pass or fail.
+        struct Program(Child);
+
+        impl Program {
+            /// Plays `stand_in`, which reads `value` from `variable`.
+            fn playing(stand_in: &str, variable: &str, value: &Path) -> Self {
+                Self(
+                    Command::new(std::env::current_exe().unwrap())
+                        .args(only(stand_in))
+                        .env(variable, value)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn()
+                        .unwrap(),
+                )
+            }
+
+            fn running(&mut self) -> bool {
+                matches!(self.0.try_wait(), Ok(None))
+            }
+        }
+
+        impl Drop for Program {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        /// A stand-in, not a test: the program llama-server starts for a
+        /// model, or anything else that is running on the computer. It holds
+        /// a port, notes the port and its own process number in the file
+        /// `HOLDS_A_PORT` names, and takes every caller, saying nothing. Run
+        /// any other way, it does nothing.
+        #[test]
+        fn a_program_that_holds_a_port() {
+            let Some(note) = std::env::var_os(HOLDS_A_PORT) else {
+                return;
+            };
+            let held = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = held.local_addr().unwrap().port();
+            fs::write(note, format!("{port} {}\n", std::process::id())).unwrap();
+            // A caller left waiting would fill the queue, and the port would
+            // then look let go while this program still held it.
+            thread::spawn(move || held.incoming().for_each(drop));
+            thread::sleep(Duration::from_secs(600));
+        }
+
+        /// A stand-in, not a test: the app. It starts an engine the way the
+        /// app does, in the folder `PLAYS_THE_APP` names, and stays open
+        /// until it is ended. Run any other way, it does nothing.
+        #[test]
+        fn the_app() {
+            let Some(folder) = std::env::var_os(PLAYS_THE_APP).map(PathBuf::from) else {
+                return;
+            };
+            let _starter = starter_in(&folder);
+            thread::sleep(Duration::from_secs(600));
+        }
+
+        #[test]
+        fn the_engine_ends_once_its_job_is_closed() {
+            // Windows closes the job's handle when the app's process ends,
+            // however it ends. Closing it here is the same to the engine.
+            let (starter, _) = starter_in(&scratch());
+            let mut engine = Taken::from(&starter);
+            assert!(engine.running(), "the engine is running");
+
+            assert!(engine.close_the_job(), "the engine was started in a job");
+            assert!(engine.ended_soon(), "the engine ended with its job");
+        }
+
+        #[test]
+        fn what_the_engine_started_ends_with_its_job_and_nothing_else_does() {
+            // llama-server starts a second program for each model it loads.
+            // That one is in the job from its start, so it ends with the job.
+            let folder = scratch();
+            let beside = folder.join("bystander.port");
+            let mut bystander =
+                Program::playing("a_program_that_holds_a_port", HOLDS_A_PORT, &beside);
+            let (starter, program) = starter_in(&folder);
+            let mut engine = Taken::from(&starter);
+            let (port, _) = noted(&port_note(&program));
+            let (bystanders, _) = noted(&beside);
+            assert!(engine.running() && held(port) && held(bystanders));
+
+            assert!(engine.close_the_job(), "the engine was started in a job");
+            assert!(engine.ended_soon(), "the engine ended with its job");
+            assert!(let_go_soon(port), "and so did what the engine started");
+            assert!(bystander.running() && held(bystanders), "nothing else did");
+        }
+
+        #[test]
+        fn the_engine_ends_when_the_app_is_ended_at_once() {
+            // Task Manager, a crash, and an installer that closes the app all
+            // end it at once: the app runs nothing more, so it stops nothing.
+            // Before the job, its engine ran on, with its own files held open
+            // and its port held. This fails without the job.
+            let folder = scratch();
+            let mut app = Program::playing("the_app", PLAYS_THE_APP, &folder);
+            let (port, process) = noted(&port_note(&folder.join("llama-server.cmd")));
+            assert!(app.running() && held(port));
+
+            // Ended the way Task Manager ends a program.
+            app.0.kill().unwrap();
+            app.0.wait().unwrap();
+            let ended = let_go_soon(port);
+            if !ended {
+                // What is still running is ended here, so a failure leaves
+                // nothing behind. The batch file ends when its program does.
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &process, "/F"])
+                    .stdin(Stdio::null())
+                    .output();
+            }
+            assert!(ended, "what the app's engine started ended with the app");
         }
     }
 }
