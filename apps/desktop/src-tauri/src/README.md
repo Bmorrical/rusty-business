@@ -10,6 +10,7 @@ The desktop app's Rust code.
 | `engine.rs`   | The engine adapter: finds the model engine on this computer, filters its models to the allowed list, names the models on the disk that the engine does not list, says whether this window started the engine that answers, streams a chat, and separates thinking from the answer |
 | `models.rs`   | The models already on this computer: reads the folder the engine reads, the Hugging Face cache on a Mac or the app's own models folder on Windows and Linux, and reports the app's models that are whole there |
 | `starter.rs`  | The engine's start: when no engine answers, finds the engine's program on this computer and starts it, `mlx_lm.server` on a Mac and llama.cpp's `llama-server` on Windows and Linux |
+| `engine_install.rs` | The engine's install, on Windows: one click brings llama.cpp's `llama-server` from its releases on GitHub into the app's own data folder, for a copy of the app that carries no engine. Uninstall moves it to the Recycle Bin |
 | `vision.rs`   | The picture engine: `mlx_vlm.server` on a Mac, on its own loopback port, for a model that reads pictures. A picture is refused for an outside engine and for a model that cannot read it |
 | `downloads.rs` | The models' download: on a first run, brings the model picked from Hugging Face into the models folder the engine reads |
 | `makers.rs`   | The model makers picked: Microsoft until the person picks others, and always one |
@@ -66,6 +67,24 @@ Five more live in `starter.rs`, each with tests:
 - `llama-server` is started on 127.0.0.1, offline, one model at a time, with
   the app's models folder, no chat page of its own, and none of its settings
   taken from the app's own.
+
+Six more live in `engine_install.rs`, each with tests:
+
+- The engine is downloaded only when the person asks, through the WAN gate,
+  from llama.cpp's own releases on GitHub, at the one release pinned there:
+  the file the Windows installer carries. A redirect is followed only to
+  GitHub's own file hosts, and no proxy, account, token, or cookie is used.
+- Its size and SHA-256 are checked as it arrives, and a mismatch throws the
+  whole download away.
+- Only plain files with plain names leave the archive, up to a size, so
+  nothing is written outside the engine's folder.
+- It is put together in the app's own downloads folder and moves into the
+  app's own data folder whole, only where nothing is there yet.
+- One download at a time: it takes the turn a model's download takes, the
+  same Cancel stops it, and so does turning the gate off.
+- Uninstall moves its folder to the Recycle Bin, after stopping an engine
+  this window started. Nothing is deleted, and only Windows is offered any
+  of it.
 
 Six more live in `downloads.rs`, each with tests:
 

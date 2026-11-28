@@ -98,7 +98,10 @@ computer, and it is ahead of this project in most ways. Here is how to choose.
   downloads the stack's
   images. When the window opens, once a day while it stays open, and when
   you click Check for updates, the app asks GitHub whether a new version is
-  out. Install and restart downloads it from GitHub only when you click it.
+  out. Install and restart downloads it from GitHub only when you click it,
+  and so does Install the engine, on Windows, in a copy of the app that
+  carries none: one file from llama.cpp's releases on GitHub, checked against
+  a pinned checksum.
   Nothing you type goes with any of these three. The fourth is the
   outside engines, Grok, GPT, Claude, and Gemini: once you add one on the Installers
   page, with the path to a file that holds your own key, a question you ask it
@@ -341,6 +344,15 @@ it needs, so a Windows that never had them installed still starts it. The
 app starts the engine on its own, and also starts one already on this
 computer, found in a folder on `PATH`. `RUSTY_ENGINE_PROGRAM` names one kept
 somewhere else, by its full path.
+
+A copy of the app that carries no engine, such as one
+[run from localhost](#run-it-from-localhost), offers Install the engine at
+the foot of the side, and on the Installers page under Engine. With the WAN
+gate on, one click downloads the same pinned file from llama.cpp's releases
+on GitHub, checks it, and unpacks it into the app's own data folder, where
+the app starts it as it would the one it carries. Uninstall moves it to the
+Recycle Bin.
+
 The `.exe`'s checksum is beside it on the
 [newest release](https://github.com/Bmorrical/rusty-business/releases/latest).
 To build the same installer yourself, see
@@ -457,7 +469,8 @@ mlx_lm.server --port 8080
 
 On Windows and Linux, the app looks for llama.cpp's `llama-server` instead,
 and starts it with its own models folder. The Windows and Linux downloads
-carry one.
+carry one. Run this way on Windows, the app finds none and offers
+[Install the engine](#run-the-chat-window-windows) instead.
 
 ## Run the stack
 

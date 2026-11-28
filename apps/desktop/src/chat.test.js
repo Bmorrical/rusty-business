@@ -91,6 +91,9 @@ import {
   switchedOn,
   uninstallAsk,
   uninstalledLine,
+  offersEngineInstall,
+  engineInstallLine,
+  engineInstallButton,
   unseenLine,
   unseenModels,
   unseenShort,
@@ -1399,4 +1402,29 @@ test("joined turns keep at most four pictures", () => {
 test("a picture's label gives its size", () => {
   assert.equal(attachmentLine({ picture: DOT, width: 1344, height: 1008 }), "Picture · 1344 × 1008");
   assert.equal(attachmentLine({ picture: DOT }), "Picture");
+});
+
+// Brad, 2026-11-28: "ensure user gets a 1 click install options in the app
+// too for the default support".
+test("the engine's install is offered only where the app can install one and has none of its own", () => {
+  const windows = { name: "llama.cpp", release: "b12590", supported: true, carried: false, installed: false, bytes: 38_853_424 };
+  assert.equal(offersEngineInstall(windows), true);
+  // The installer's copy carries its engine, so there is nothing to offer.
+  assert.equal(offersEngineInstall({ ...windows, carried: true }), false);
+  // Once installed, the offer goes.
+  assert.equal(offersEngineInstall({ ...windows, installed: true }), false);
+  // A Mac and Linux carry theirs, and are offered none.
+  assert.equal(offersEngineInstall({ ...windows, supported: false }), false);
+  // Before Rust has answered, nothing is offered.
+  assert.equal(offersEngineInstall(null), false);
+  assert.equal(offersEngineInstall(undefined), false);
+});
+
+test("the engine's lines say where it stands, and the button gives its size", () => {
+  const status = { supported: true, carried: false, installed: false, bytes: 38_853_424 };
+  assert.equal(engineInstallLine(status), "38.9 MB, not installed");
+  assert.equal(engineInstallLine({ ...status, installed: true }), "Installed");
+  assert.equal(engineInstallLine({ ...status, carried: true, installed: true }), "Came with the app");
+  assert.equal(engineInstallLine(null), "");
+  assert.equal(engineInstallButton(status), "Install the engine (38.9 MB)");
 });

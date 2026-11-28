@@ -246,6 +246,14 @@ the app's resource folder: beside the app's program on Windows, and in
 then in each folder on `PATH`. On Windows, the three Microsoft C++ libraries
 the engine needs sit beside it, so nothing has to have installed them first.
 
+A copy on Windows that carries no engine, such as one run with
+`npm run tauri dev`, can install one. Install the engine, at the foot of the
+side or on the Installers page under Engine, downloads llama.cpp's pinned
+release from GitHub through the WAN gate, checks its size and SHA-256, and
+unpacks it into `engine` in the app's own data folder. The app looks there
+after the engine it carries and before `PATH`. Uninstall moves it to the
+Recycle Bin.
+
 ## Install models on a LAN server
 
 Run a [llama-server build with the model management API](https://github.com/ggml-org/llama.cpp/pull/23976)

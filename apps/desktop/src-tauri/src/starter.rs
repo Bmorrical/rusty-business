@@ -158,6 +158,41 @@ pub fn use_resource_folder(folder: Option<PathBuf>) {
     let _ = RESOURCE.set(folder);
 }
 
+/// The folder an engine installed from the app is in (`engine_install.rs`),
+/// set once when the app starts. Only the first call counts.
+static INSTALLED: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+/// Sets the folder an engine installed from the app is in. Only the first
+/// call counts.
+pub fn use_installed_folder(folder: Option<PathBuf>) {
+    let _ = INSTALLED.set(folder);
+}
+
+/// The folder of the app's own engine, of the two it may have: the one it
+/// carries, `carried`, and the one installed from the app, `installed`. The
+/// first that holds the program `name` is it, and the carried one comes
+/// first, since it is the engine the app was built with.
+pub fn own_folder(name: &str, carried: Option<&Path>, installed: Option<&Path>) -> Option<PathBuf> {
+    [carried, installed]
+        .into_iter()
+        .flatten()
+        .find(|folder| can_run(&folder.join(name)))
+        .or(carried)
+        .map(Path::to_path_buf)
+}
+
+/// True when the app carries its engine: the program is in the folder the
+/// installer or the package puts it in.
+pub fn carries_engine() -> bool {
+    let resource = RESOURCE.get().and_then(|folder| folder.as_deref());
+    let folder = std::env::current_exe()
+        .ok()
+        .and_then(|exe| carried_folder(&exe, resource));
+    Engine::here()
+        .zip(folder)
+        .is_some_and(|(engine, folder)| can_run(&folder.join(engine.program())))
+}
+
 /// The app's resource folder on this system, worked out from the binary's
 /// place and the app's un-marked name.
 pub fn resource_folder(exe: &Path, name: &str) -> Option<PathBuf> {
@@ -418,7 +453,11 @@ pub fn look() -> Found {
     let carried = std::env::current_exe()
         .ok()
         .and_then(|exe| carried_folder(&exe, resource));
+    let installed = INSTALLED.get().and_then(|folder| folder.as_deref());
     let program = engine.as_ref().and_then(|engine| {
+        // The app's own engine: the one it carries, or else the one
+        // installed from the app.
+        let carried = own_folder(engine.program(), carried.as_deref(), installed);
         find_program(
             engine.program(),
             |key| std::env::var(key).ok(),
@@ -1432,6 +1471,50 @@ mod tests {
         assert!(code().contains(
             "pub fn resource_folder(exe: &Path, name: &str) -> Option<PathBuf> {\n    resource_folder_on(std::env::consts::OS, exe, name)\n}"
         ));
+    }
+
+    #[test]
+    fn the_carried_engine_comes_before_one_installed_from_the_app() {
+        // Brad, 2026-11-28: "ensure user gets a 1 click install options in
+        // the app too". An engine installed from the app is the app's own
+        // too, and is found before PATH; the one the app carries is the one
+        // it was built with, so it comes first.
+        let root = scratch();
+        let name = "llama-server.exe";
+        let carried = root.join("carried");
+        let installed = root.join("installed");
+        // Neither holds the program: the carried folder is still the one
+        // named, as it was before there was a second.
+        assert_eq!(
+            own_folder(name, Some(&carried), Some(&installed)),
+            Some(carried.clone())
+        );
+        assert_eq!(own_folder(name, None, Some(&installed)), None);
+        assert_eq!(own_folder(name, None, None), None);
+
+        // Only the installed one holds it.
+        runnable(&installed, name);
+        assert_eq!(
+            own_folder(name, Some(&carried), Some(&installed)),
+            Some(installed.clone())
+        );
+        assert_eq!(
+            own_folder(name, None, Some(&installed)),
+            Some(installed.clone())
+        );
+        // Both hold it.
+        runnable(&carried, name);
+        assert_eq!(
+            own_folder(name, Some(&carried), Some(&installed)),
+            Some(carried)
+        );
+
+        // The app keeps the installed folder, and reads it when it looks.
+        assert!(code().contains("static INSTALLED: OnceLock<Option<PathBuf>> = OnceLock::new();"));
+        assert!(code().contains(
+            "let carried = own_folder(engine.program(), carried.as_deref(), installed);"
+        ));
+        assert!(PUT_TOGETHER.contains("starter::use_installed_folder("));
     }
 
     #[test]

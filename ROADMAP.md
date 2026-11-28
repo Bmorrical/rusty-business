@@ -155,6 +155,11 @@ Decided, and parked until it is picked up again. A pin keeps its number.
   computer has one, and the processor alone where it has none, with a part
   for each kind of processor. The three Microsoft C++ libraries it needs go
   beside it, so nothing has to have installed them first.
+- **The engine, one click from the app.** On Windows, a copy of the app
+  that carries no engine installs llama.cpp's from the app: the file the
+  installer carries, from llama.cpp's releases on GitHub, through the WAN
+  gate, checked by its size and SHA-256. Uninstall moves it to the Recycle
+  Bin.
 - **Projects, memory, and search.** Chats group into projects, each with
   its own instructions and memory; a global memory goes with every chat and
   grows as you talk. Chats can be pinned and searched.

@@ -945,6 +945,28 @@ export function uninstalledLine(name, place) {
 }
 
 /**
+ * True when the app can install an engine itself and has none of its own: on
+ * Windows, in a copy that carries none, before one is installed. The footer
+ * then offers it in one click. `status` is what Rust says of the install.
+ */
+export function offersEngineInstall(status) {
+  return Boolean(status?.supported) && !status.carried && !status.installed;
+}
+
+/** The line under the engine's name on the Installers page. */
+export function engineInstallLine(status) {
+  if (!status) return "";
+  if (status.carried) return "Came with the app";
+  if (status.installed) return "Installed";
+  return `${(Number(status.bytes ?? 0) / 1e6).toFixed(1)} MB, not installed`;
+}
+
+/** The footer's button: "Install the engine (38.9 MB)". */
+export function engineInstallButton(status) {
+  return `Install the engine (${(Number(status?.bytes ?? 0) / 1e6).toFixed(1)} MB)`;
+}
+
+/**
  * The starts of the model ids that name an outside engine's models: Grok's,
  * asked at xAI, GPT's, asked at OpenAI, Claude's, asked at Anthropic, and
  * Gemini's, asked at Google.
