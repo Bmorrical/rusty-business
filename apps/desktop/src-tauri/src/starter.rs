@@ -158,20 +158,33 @@ pub fn use_resource_folder(folder: Option<PathBuf>) {
     let _ = RESOURCE.set(folder);
 }
 
-/// The app's resource folder, worked out from the binary's place and the
-/// app's un-marked name. The package puts it in `lib/<name>` beside the `bin`
-/// that holds the app: `/usr/lib/<name>` for the `.deb` and `.rpm`, and
-/// `<folder>/lib/<name>` for the `.tar.gz`.
+/// The app's resource folder on this system, worked out from the binary's
+/// place and the app's un-marked name.
 pub fn resource_folder(exe: &Path, name: &str) -> Option<PathBuf> {
-    Some(exe.parent()?.parent()?.join("lib").join(name))
+    resource_folder_on(std::env::consts::OS, exe, name)
+}
+
+/// The app's resource folder on `os`, one of Rust's names for a system. On
+/// Windows, the installer puts what the app carries in the folder that holds
+/// the app's own program, so that folder is it. Elsewhere the package puts it
+/// in `lib/<name>` beside the `bin` that holds the app: `/usr/lib/<name>` for
+/// the `.deb` and `.rpm`, and `<folder>/lib/<name>` for the `.tar.gz`. Taking
+/// the system lets the Mac's tests check what Windows gets.
+fn resource_folder_on(os: &str, exe: &Path, name: &str) -> Option<PathBuf> {
+    let programs = exe.parent()?;
+    match os {
+        "windows" => (!programs.as_os_str().is_empty()).then(|| programs.to_path_buf()),
+        _ => Some(programs.parent()?.join("lib").join(name)),
+    }
 }
 
 /// The folder the engine the app carries is in, when it carries one. On a Mac,
 /// `Contents/Resources/engine/bin`, beside the `Contents/MacOS` folder that
 /// holds the app's own program, `exe`; `make app` and `make dmg` put it there.
 /// On Windows and Linux, `engine` under the app's resource folder, `resource`,
-/// which `scripts/linux-app.sh` puts the engine into. None when the app runs
-/// any other way, as it does from `npm run tauri dev`.
+/// which `scripts/windows-app.sh` and `scripts/linux-app.sh` put the engine
+/// into. Where the app runs any other way, as it does from
+/// `npm run tauri dev`, that folder holds no engine.
 pub fn carried_folder(exe: &Path, resource: Option<&Path>) -> Option<PathBuf> {
     let programs = exe.parent()?;
     let contents = programs.parent()?;
@@ -1345,6 +1358,80 @@ mod tests {
             places_on("windows", None, Some(&home)),
             Vec::<PathBuf>::new()
         );
+    }
+
+    /// A stand-in for an engine's program: a file the app may run.
+    fn runnable(folder: &Path, name: &str) -> PathBuf {
+        fs::create_dir_all(folder).unwrap();
+        let program = folder.join(name);
+        fs::write(&program, "stand-in").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        program
+    }
+
+    #[test]
+    fn on_windows_the_carried_engine_is_beside_the_apps_program() {
+        // Brad, 2026-11-28: "I should be able to run RB on this machine as a
+        // part of our workhorse". The installer puts what the app carries in
+        // the folder that holds the app's program, and scripts/windows-app.sh
+        // puts llama-server.exe in `engine` there.
+        let root = scratch();
+        let installed = root.join("The App");
+        let exe = installed.join("rusty-business.exe");
+        assert_eq!(
+            resource_folder_on("windows", &exe, "The App"),
+            Some(installed.clone())
+        );
+        assert_eq!(
+            carried_folder(&exe, Some(&installed)),
+            Some(installed.join("engine"))
+        );
+        // A program with no folder named has no folder to look in.
+        assert_eq!(
+            resource_folder_on("windows", Path::new("rusty-business.exe"), "The App"),
+            None
+        );
+        // Linux keeps its own place, and so does this system.
+        assert_eq!(
+            resource_folder_on("linux", &exe, "My App"),
+            Some(root.join("lib").join("My App"))
+        );
+        assert_eq!(
+            resource_folder(&exe, "My App"),
+            resource_folder_on(std::env::consts::OS, &exe, "My App")
+        );
+
+        // The engine there starts before one on PATH, and a program named
+        // outright is still the only one tried.
+        let name = "llama-server.exe";
+        let carried = runnable(&installed.join("engine"), name);
+        let on_path = runnable(&root.join("tools"), name);
+        let path = on_path.parent().unwrap().to_str().unwrap().to_string();
+        let find = |named: Option<&Path>, folder: &Path| {
+            find_program(
+                name,
+                |key| match key {
+                    "PATH" => Some(path.clone()),
+                    PROGRAM_VARIABLE => named.map(|named| named.to_str().unwrap().to_string()),
+                    _ => None,
+                },
+                None,
+                Some(folder),
+            )
+        };
+        assert_eq!(find(None, &installed.join("engine")), Some(carried));
+        assert_eq!(find(None, &root.join("empty")), Some(on_path.clone()));
+        let named = runnable(&root.join("named"), name);
+        assert_eq!(find(Some(&named), &installed.join("engine")), Some(named));
+
+        // The app works the folder out for this system when it starts.
+        assert!(code().contains(
+            "pub fn resource_folder(exe: &Path, name: &str) -> Option<PathBuf> {\n    resource_folder_on(std::env::consts::OS, exe, name)\n}"
+        ));
     }
 
     #[test]

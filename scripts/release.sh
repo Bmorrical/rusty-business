@@ -98,7 +98,7 @@ On a Mac with Apple silicon and macOS 14 or later, with its model engine inside:
 1. Download ${DMG}, open it, and drag Rusty Business™ to Applications.
 ${mac_open}
 
-On 64-bit Windows 10 or 11. The installer carries no model engine yet: the app starts llama.cpp's llama-server when it finds it on this computer, and otherwise the window opens and says so.
+On 64-bit Windows 10 or 11, with its model engine inside: llama.cpp's llama-server, the Vulkan build pinned by checksum, which runs on the processor alone where a computer has no Vulkan.
 
 1. Download ${EXE} and open it.
 2. It is not signed yet, so Windows may stop it the first time: choose More info, then Run anyway.

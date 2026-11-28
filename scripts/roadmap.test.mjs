@@ -129,17 +129,21 @@ test('pin 1 says signing waits behind a switch, and downloads ship unsigned unti
 // Brad, 2026-11-19: "add an engine to linux and windows distro's", with
 // llama.cpp's Vulkan build, and models "Maker first, then ggml-org". Then,
 // with the Mac's signing kept in 0.6.0: "everything else is roadmap". So the
-// app starting llama.cpp is done, the engine inside the downloads is next,
-// and Windows's signing switch follows the Mac's.
-test('the engine for Windows is next, inside the installer, and is llama.cpp', () => {
-  const engine = itemsOf(section('Next').body).find((item) => item.title === 'An engine for Windows.');
-  assert.ok(engine, 'the roadmap does not have the engine for Windows next');
+// app starting llama.cpp is done, and so is the engine inside the downloads,
+// Linux's first and then Windows's. Windows's signing switch follows the
+// Mac's.
+test('the engine for Windows is done, inside the installer, and is llama.cpp', () => {
+  const engine = itemsOf(section('Done').body).find((item) => item.title === 'An engine for Windows.');
+  assert.ok(engine, 'the roadmap does not have the Windows engine done');
   assert.match(engine.text, /llama\.cpp's `llama-server` inside the download/);
   assert.match(engine.text, /the Vulkan build/);
   assert.match(engine.text, /checked by its SHA-256/);
-  assert.match(engine.text, /the Vulkan loader/);
-  const later = itemsOf(section('Later').body).map((item) => item.title);
-  assert.ok(!later.includes('An engine for Windows.'), 'the engine is still in Later');
+  assert.match(engine.text, /the Vulkan loader where the computer has one, and the processor alone where it has none/);
+  assert.match(engine.text, /three Microsoft C\+\+ libraries/);
+  for (const name of ['Next', 'Later']) {
+    const titles = itemsOf(section(name).body).map((item) => item.title);
+    assert.ok(!titles.includes('An engine for Windows.'), `the Windows engine is still in ${name}`);
+  }
 });
 
 test('the engine for Linux is done, inside the packages, and is llama.cpp', () => {

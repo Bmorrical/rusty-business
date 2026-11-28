@@ -121,12 +121,10 @@ test('right under the picture, a table gives every download, one click each, wit
     ['run-the-chat-window-macos', 'run-the-chat-window-windows', 'run-the-chat-window-linux'],
     'each row does not end with a link to its own steps',
   );
-  // Brad, 2026-11-19: "add an engine to linux and windows distro's." The
-  // Windows app starts llama.cpp once it is installed, so its row says what to
-  // install; the Linux packages carry the engine.
-  const [windows, linux] = rows.slice(1);
-  assert.ok(windows.includes('with llama.cpp installed'), `the Windows row does not say it needs llama.cpp: ${windows}`);
-  assert.ok(!linux.includes('with llama.cpp installed'), `the Linux row still says it needs llama.cpp: ${linux}`);
+  // Brad, 2026-11-19: "add an engine to linux and windows distro's." Every
+  // download carries its engine now, so no row names anything to install
+  // first.
+  for (const row of rows) assert.ok(!row.includes('llama.cpp'), `a row still says to install llama.cpp: ${row}`);
 });
 
 test('under the downloads, the index links every section, in the order of the page', () => {
@@ -214,21 +212,23 @@ test('at the top, three ways to install it, each a link to the section that desc
 });
 
 // Brad, 2026-11-19: "add an engine to linux and windows distro's." Since
-// 0.6.0 the Windows and Linux apps start llama.cpp's llama-server once it is
-// installed, though the downloads do not carry it yet. So the README says
-// where the app looks, links llama.cpp's own install page, and no longer says
-// those apps have no engine.
-const LLAMA_INSTALL = 'https://github.com/ggml-org/llama.cpp/blob/master/docs/install.md';
-const STALE = [', no model engine yet', 'has no model engine', 'have none yet', 'with no engine yet', 'Chats need a Mac'];
+// 0.6.0 the Windows and Linux apps start llama.cpp's llama-server, and both
+// downloads now carry it. So the README says each carries the engine, where
+// else the app looks, and no longer says those apps have no engine.
+const STALE = [', no model engine yet', 'has no model engine', 'have none yet', 'with no engine yet', 'Chats need a Mac', 'carries no model engine yet', 'with llama.cpp installed', 'you install llama.cpp first', 'An engine for Windows.)'];
 
-test('the Windows section says the app starts an installed llama.cpp, and how to get one', () => {
+// Brad, 2026-11-28: "I should be able to run RB on this machine as a part of
+// our workhorse", and "wide support for win 10, 11".
+test('the Windows section says the installer carries the engine, and still names one found on the computer', () => {
   const body = sectionOf('run-the-chat-window-windows').replace(/\s+/g, ' ');
-  assert.ok(body.includes("The app starts llama.cpp's"), 'the Windows section does not say the app starts llama.cpp');
-  assert.ok(body.includes(`](${LLAMA_INSTALL})`), "the Windows section does not link llama.cpp's install page");
+  assert.ok(body.includes('The installer carries the engine inside it'), 'the Windows section does not say it carries the engine');
+  assert.ok(body.includes("llama.cpp's `llama-server.exe`, the Vulkan build from llama.cpp's own releases, pinned by checksum"), 'the Windows section does not say which engine, or that it is pinned');
+  assert.ok(body.includes('so there is nothing else to install'), 'the Windows section does not say nothing else is needed');
+  assert.ok(body.includes('the processor alone where it has none'), 'the Windows section does not say it runs without Vulkan');
+  assert.ok(body.includes('a part for each kind of processor'), 'the Windows section does not say an older processor runs it');
+  assert.ok(body.includes('the three Microsoft C++ libraries it needs'), 'the Windows section does not say it carries the libraries it needs');
+  assert.ok(body.includes('found in a folder on `PATH`'), 'the Windows section does not say it looks on PATH');
   assert.ok(body.includes('`RUSTY_ENGINE_PROGRAM` names one kept somewhere else, by its full path'), 'the Windows section does not say how to name one kept elsewhere');
-  assert.ok(body.includes('Without it, the window opens and says so') || body.includes('otherwise the window opens and says so'), 'the Windows section does not say what happens without it');
-  assert.ok(body.includes('(On the roadmap: An engine for Windows.)'), 'the Windows section does not point at the roadmap');
-  assert.ok(sectionOf('run-the-chat-window-windows').includes('`llama-server.exe` when it finds it in a folder on `PATH`'), 'the Windows section does not say it looks on PATH');
 });
 
 test('the Linux section says the app carries the engine, and still names one found on the computer', () => {

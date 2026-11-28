@@ -31,11 +31,6 @@ Decided, and parked until it is picked up again. A pin keeps its number.
   view, each with a brief small enough for a local model, a meter that
   says whether the brief fits the model's window, and a way to copy your
   slices out as text.
-- **An engine for Windows.** The Windows installer carries llama.cpp's
-  `llama-server` inside the download, so nothing else has to be installed
-  first: the Vulkan build from llama.cpp's own releases, pinned to one
-  release and checked by its SHA-256, which uses the Vulkan loader. Until
-  then, the app starts `llama-server` when it is installed on the computer.
 - **Reading images.** Phi-3.5 Vision reads pictures on a Mac. Next:
   mlx-vlm carried in the Mac download, Phi-4-multimodal and Molmo-7B-O on
   the Pictures tab, pictures on Windows and Linux, and scanned PDFs.
@@ -153,6 +148,13 @@ Decided, and parked until it is picked up again. A pin keeps its number.
   llama.cpp's `llama-server` inside them, the Vulkan build from llama.cpp's
   own releases, pinned to one release and checked by its SHA-256. The
   packages ask for the Vulkan loader, so there is nothing to install first.
+- **An engine for Windows.** The Windows installer carries llama.cpp's
+  `llama-server` inside the download, so nothing else has to be installed
+  first: the Vulkan build from llama.cpp's own releases, pinned to one
+  release and checked by its SHA-256. It uses the Vulkan loader where the
+  computer has one, and the processor alone where it has none, with a part
+  for each kind of processor. The three Microsoft C++ libraries it needs go
+  beside it, so nothing has to have installed them first.
 - **Projects, memory, and search.** Chats group into projects, each with
   its own instructions and memory; a global memory goes with every chat and
   grows as you talk. Chats can be pinned and searched.
