@@ -7,50 +7,130 @@
 // from 0 to 100 percent. Rust checks the plan when it is saved (rig.rs), and
 // works out what it comes to. These helpers turn the draft into the plan and
 // back, and draw each card's pie.
+//
+// Brad, 2026-11-25: "I can assign a model to a worker node, or logically split
+// it's resource parts. this requires containerization, and heavy
+// orchistration". His answers, 2026-11-28: each card is split "Both" ways,
+// in shares (MPS) or in slices (MIG), picked per card; "You pick the cards";
+// and the rig helper takes the split, signed, and starts each model in a
+// container of its own ("Own helper + Compose").
 
 /** The most cards and models a plan holds, as rig.rs keeps them. */
 export const CARDS_MOST = 4;
 export const MODELS_MOST = 16;
 /** How far one move of a slider goes. */
 export const SHARE_STEP = 5;
+/** How many slices a card in slices can be cut into, as rig.rs keeps them. */
+export const SLICE_COUNTS = [2, 3, 4, 7];
 
 /** The colors of a pie's slices, one per model in the plan's order. */
 export const SLICE_COLORS = ["#ff5b1f", "#2f7d4f", "#3f6fd8", "#b8860b", "#8e5bd0", "#0f8f8f"];
 
 /** The draft the page edits, from a kept plan. */
 export function draftOf(plan) {
-  const cards = (plan?.cards ?? []).map((card) => ({ name: card.name, memoryGb: card.memoryGb }));
+  const cards = (plan?.cards ?? []).map((card) => ({
+    name: card.name,
+    memoryGb: card.memoryGb,
+    mode: card.mode === "slices" ? "slices" : "shares",
+    slices: card.mode === "slices" ? card.slices : 0,
+  }));
   const models = (plan?.models ?? []).map((model) => ({
     id: model.id,
     name: model.name,
     address: model.address,
     model: model.model,
     keyFile: model.keyFile ?? "",
+    file: model.file ?? "",
     needsGb: model.needsGb ?? "",
     percents: cards.map((_, place) => model.shares?.find((share) => share.card === place)?.percent ?? 0),
   }));
-  return { cards, models };
+  const helper = { address: plan?.helper?.address ?? "", keyFile: plan?.helper?.keyFile ?? "" };
+  return { cards, models, helper };
 }
 
 /** The plan to save, from the draft: a share for each slider above 0. */
 export function planOf(draft) {
   return {
-    cards: draft.cards.map((card) => ({ name: String(card.name ?? ""), memoryGb: Number(card.memoryGb) })),
+    cards: draft.cards.map((card) => {
+      const sliced = card.mode === "slices";
+      return { name: String(card.name ?? ""), memoryGb: Number(card.memoryGb), mode: sliced ? "slices" : "shares", slices: sliced ? Number(card.slices) : 0 };
+    }),
     models: draft.models.map((model) => {
       const needs = String(model.needsGb ?? "").trim();
       const keyFile = String(model.keyFile ?? "").trim();
+      const file = String(model.file ?? "").trim();
       return {
         id: model.id ?? "",
         name: String(model.name ?? ""),
         address: String(model.address ?? ""),
         model: String(model.model ?? ""),
         keyFile: keyFile || null,
+        file: file || null,
         needsGb: needs ? Number(needs) : null,
         shares: model.percents
           .map((percent, card) => ({ card, percent: Number(percent) }))
           .filter((share) => share.percent > 0),
       };
     }),
+    helper: helperOf(draft.helper),
+  };
+}
+
+/** The rig helper to keep: none when both boxes are blank. */
+function helperOf(helper) {
+  const address = String(helper?.address ?? "").trim();
+  const keyFile = String(helper?.keyFile ?? "").trim();
+  return address || keyFile ? { address, keyFile } : null;
+}
+
+/** One slice of a card in slices, in percent; 0 for a card in shares. */
+export function sliceOf(card) {
+  return card?.mode === "slices" && card.slices > 0 ? Math.floor(100 / card.slices) : 0;
+}
+
+/** How far one move of a model's slider on a card goes: a slice, or a step. */
+export function stepFor(draft, card) {
+  return sliceOf(draft.cards[card]) || SHARE_STEP;
+}
+
+/** The slices of a card no model holds yet. */
+export function slicesFree(draft, card) {
+  const held = draft.models.filter((model) => Number(model.percents[card] ?? 0) > 0).length;
+  return Math.max(0, Number(draft.cards[card]?.slices ?? 0) - held);
+}
+
+/** A model's share of a card as it may be for that card: a whole slice or none. */
+function snapped(percent, slice) {
+  if (!slice) return percent;
+  return Number(percent) > 0 ? slice : 0;
+}
+
+/**
+ * The draft with one card in shares or in slices. A card cut into slices
+ * starts at two, and each model on it takes one whole slice.
+ */
+export function withMode(draft, card, mode) {
+  const sliced = mode === "slices";
+  const cards = draft.cards.map((one, index) =>
+    index === card ? { ...one, mode: sliced ? "slices" : "shares", slices: sliced ? one.slices || SLICE_COUNTS[0] : 0 } : one,
+  );
+  return snappedTo({ ...draft, cards }, card);
+}
+
+/** The draft with one card in slices cut into `slices`. */
+export function withSlices(draft, card, slices) {
+  const cards = draft.cards.map((one, index) => (index === card ? { ...one, slices: Number(slices) } : one));
+  return snappedTo({ ...draft, cards }, card);
+}
+
+function snappedTo(draft, card) {
+  const slice = sliceOf(draft.cards[card]);
+  return {
+    ...draft,
+    models: draft.models.map((model) => ({
+      ...model,
+      percents: model.percents.map((percent, index) => (index === card ? snapped(percent, slice) : percent)),
+    })),
   };
 }
 
@@ -58,7 +138,8 @@ export function planOf(draft) {
 export function withCard(draft) {
   if (draft.cards.length >= CARDS_MOST) return draft;
   return {
-    cards: [...draft.cards, { name: `Card ${draft.cards.length + 1}`, memoryGb: 24 }],
+    ...draft,
+    cards: [...draft.cards, { name: `Card ${draft.cards.length + 1}`, memoryGb: 24, mode: "shares", slices: 0 }],
     models: draft.models.map((model) => ({ ...model, percents: [...model.percents, 0] })),
   };
 }
@@ -66,6 +147,7 @@ export function withCard(draft) {
 /** The draft without one card, and without each model's share of it. */
 export function withoutCard(draft, place) {
   return {
+    ...draft,
     cards: draft.cards.filter((_, index) => index !== place),
     models: draft.models.map((model) => ({ ...model, percents: model.percents.filter((_, index) => index !== place) })),
   };
@@ -74,17 +156,25 @@ export function withoutCard(draft, place) {
 /** A new model, with no share yet. */
 export function withModel(draft) {
   if (draft.models.length >= MODELS_MOST || !draft.cards.length) return draft;
-  const model = { id: "", name: "", address: "", model: "", keyFile: "", needsGb: "", percents: draft.cards.map(() => 0) };
-  return { cards: draft.cards, models: [...draft.models, model] };
+  const model = { id: "", name: "", address: "", model: "", keyFile: "", file: "", needsGb: "", percents: draft.cards.map(() => 0) };
+  return { ...draft, models: [...draft.models, model] };
 }
 
 /** The draft without one model. */
 export function withoutModel(draft, place) {
-  return { cards: draft.cards, models: draft.models.filter((_, index) => index !== place) };
+  return { ...draft, models: draft.models.filter((_, index) => index !== place) };
 }
 
-/** What is left of a card for one model's slider: its own share and what is free. */
+/**
+ * What is left of a card for one model's slider: its own share and what is
+ * free. On a card in slices it is one slice while one is free, or none.
+ */
 export function roomFor(draft, model, card) {
+  const slice = sliceOf(draft.cards[card]);
+  if (slice) {
+    const mine = Number(draft.models[model]?.percents[card] ?? 0) > 0;
+    return mine || slicesFree(draft, card) > 0 ? slice : 0;
+  }
   const others = draft.models.reduce((sum, other, index) => (index === model ? sum : sum + Number(other.percents[card] ?? 0)), 0);
   return Math.max(0, 100 - others);
 }

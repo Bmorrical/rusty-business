@@ -1791,7 +1791,9 @@ mod tests {
             cards: vec![rig::Card {
                 name: "Card one".to_string(),
                 memory_gb: 96.0,
+                ..rig::Card::default()
             }],
+            helper: None,
             models: vec![rig::RigModel {
                 name: "Phi".to_string(),
                 address,

@@ -11,10 +11,15 @@ import {
   rigModels,
   roomFor,
   shareLine,
+  SLICE_COUNTS,
+  slicesFree,
+  stepFor,
   withCard,
+  withMode,
   withModel,
   withoutCard,
   withoutModel,
+  withSlices,
 } from "./rig.js";
 
 // Brad, 2026-11-24: "many models at once on the LAN, a pie per card, a slider
@@ -22,13 +27,14 @@ import {
 
 const PLAN = {
   cards: [
-    { name: "One", memoryGb: 96 },
-    { name: "Two", memoryGb: 96 },
+    { name: "One", memoryGb: 96, mode: "shares", slices: 0 },
+    { name: "Two", memoryGb: 96, mode: "shares", slices: 0 },
   ],
   models: [
-    { id: "m1", name: "Big", address: "http://192.168.1.20:8091/v1", model: "phi-4", keyFile: null, needsGb: 100, shares: [{ card: 0, percent: 50 }, { card: 1, percent: 50 }] },
-    { id: "m2", name: "Small", address: "http://192.168.1.20:8092/v1", model: "gemma-4", keyFile: "/keys/rig.key", needsGb: null, shares: [{ card: 1, percent: 30 }] },
+    { id: "m1", name: "Big", address: "http://192.168.1.20:8091/v1", model: "phi-4", keyFile: null, file: "phi-4-q4.gguf", needsGb: 100, shares: [{ card: 0, percent: 50 }, { card: 1, percent: 50 }] },
+    { id: "m2", name: "Small", address: "http://192.168.1.20:8092/v1", model: "gemma-4", keyFile: "/keys/rig.key", file: null, needsGb: null, shares: [{ card: 1, percent: 30 }] },
   ],
+  helper: { address: "http://192.168.1.20:8090/v1", keyFile: "/keys/helper.key" },
 };
 
 test("a kept plan becomes a slider per card for each model, and back", () => {
@@ -37,7 +43,9 @@ test("a kept plan becomes a slider per card for each model, and back", () => {
   assert.equal(draft.models[0].keyFile, "");
   assert.equal(draft.models[1].needsGb, "");
   assert.deepEqual(planOf(draft), PLAN);
-  assert.deepEqual(draftOf(null), { cards: [], models: [] });
+  assert.equal(draft.models[1].file, "");
+  assert.deepEqual(draftOf(null), { cards: [], models: [], helper: { address: "", keyFile: "" } });
+  assert.equal(planOf(draftOf(null)).helper, null, "a plan with no helper keeps one with blank boxes");
 });
 
 test("a slider at 0 is no share, and blank boxes are none", () => {
@@ -45,7 +53,9 @@ test("a slider at 0 is no share, and blank boxes are none", () => {
   draft.models[0].percents = [0, 40];
   draft.models[0].needsGb = " ";
   draft.models[1].keyFile = "  ";
+  draft.models[0].file = " ";
   const plan = planOf(draft);
+  assert.equal(plan.models[0].file, null);
   assert.deepEqual(plan.models[0].shares, [{ card: 1, percent: 40 }]);
   assert.equal(plan.models[0].needsGb, null);
   assert.equal(plan.models[1].keyFile, null);
@@ -81,6 +91,7 @@ test("cards and models are added and taken away, with their sliders", () => {
   draft = withoutModel(draft, 0);
   assert.deepEqual(draft.models.map((model) => model.name), ["Small", ""]);
 
+  assert.deepEqual(draft.helper, PLAN.helper, "adding or taking away a card or a model drops the helper");
   let full = { cards: [], models: [] };
   assert.equal(withModel(full), full, "a model was added with no card to share");
   for (let count = 0; count < CARDS_MOST + 1; count += 1) full = withCard(full);
@@ -101,4 +112,37 @@ test("the chat offers the rig's models only while the LAN gate is on", () => {
   assert.deepEqual(rigModels(view, false), []);
   assert.deepEqual(rigModels(view, true), [{ id: "rig:m1", name: "Big", maker: "Phi-4", context: 16384, rig: true, place: "192.168.1.20:8091" }]);
   assert.deepEqual(rigModels(null, true), []);
+});
+
+// Brad's answers, 2026-11-28: each card is split "Both" ways, in shares (MPS)
+// or in slices (MIG), picked per card, and "You pick the cards".
+test("a card is split in shares or in slices, and a slice is one whole share", () => {
+  assert.deepEqual(SLICE_COUNTS, [2, 3, 4, 7]);
+  let draft = withMode(draftOf(PLAN), 1, "slices");
+  assert.deepEqual(draft.cards[1], { name: "Two", memoryGb: 96, mode: "slices", slices: 2 });
+  assert.deepEqual(draft.models.map((model) => model.percents), [[50, 50], [0, 50]], "a share on a card in slices is not one whole slice");
+  assert.equal(stepFor(draft, 1), 50);
+  assert.equal(stepFor(draft, 0), 5);
+  assert.equal(slicesFree(draft, 1), 0);
+  assert.equal(roomFor(draft, 0, 1), 50, "a model loses the slice it holds");
+  draft = withSlices(draft, 1, "7");
+  assert.equal(draft.cards[1].slices, 7);
+  assert.deepEqual(draft.models.map((model) => model.percents[1]), [14, 14]);
+  assert.equal(slicesFree(draft, 1), 5);
+  draft = withSlices(draft, 1, 3);
+  assert.deepEqual(draft.models.map((model) => model.percents[1]), [33, 33]);
+  // A third model takes the last slice of three, and a fourth finds none.
+  draft = withModel(withModel(draft));
+  assert.equal(roomFor(draft, 2, 1), 33);
+  draft.models[2].percents[1] = 33;
+  assert.equal(roomFor(draft, 3, 1), 0, "a model took a slice the card does not have");
+  // Back in shares, the card keeps what each model holds, and has no slices.
+  draft = withMode(draft, 1, "shares");
+  assert.deepEqual(draft.cards[1], { name: "Two", memoryGb: 96, mode: "shares", slices: 0 });
+  assert.equal(stepFor(draft, 1), 5);
+  const plan = planOf(withMode(draftOf(PLAN), 0, "slices"));
+  assert.deepEqual(plan.cards[0], { name: "One", memoryGb: 96, mode: "slices", slices: 2 });
+  assert.deepEqual(draftOf(plan).cards[0].slices, 2);
+  // A card is added in shares.
+  assert.deepEqual(withCard(draftOf(PLAN)).cards[2], { name: "Card 3", memoryGb: 24, mode: "shares", slices: 0 });
 });

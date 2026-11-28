@@ -186,6 +186,7 @@ pub fn run() {
             courier::courier_status,
             rig::rig_status,
             rig::save_rig,
+            rig::send_split,
             courier::set_courier,
             courier::pair_courier,
             courier::stop_pairing_courier,

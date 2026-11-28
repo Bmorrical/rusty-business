@@ -15,19 +15,33 @@
 //! wait for no turn here and many answer at once. A picture never goes to the
 //! rig. A server that asks for a key gets it from the person's own file, read
 //! for one chat and never shown.
+//!
+//! The split goes to the rig too. Brad, 2026-11-25: "I can assign a model to
+//! a worker node, or logically split it's resource parts. this requires
+//! containerization, and heavy orchistration". His answers, 2026-11-28: what
+//! takes the split is "Own helper + Compose", a card is split "Both" ways,
+//! "You pick the cards" for each model, and "Split yes, models if set".
+//!
+//! A card is split in shares, each model's server capped at its part of the
+//! card's compute and memory, or cut into two, three, four, or seven hardware
+//! slices, a model to each. The rig helper, `scripts/rig-helper.mjs`, runs on
+//! the rig and starts one server per model with Docker Compose. The app sends
+//! it the split signed with the helper's key, the way one install asks
+//! another, and shows its answer only once it proves it came from the helper.
+//! The split names cards, shares, model files, and ports, never a key.
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::engine::{self, ChatDone, ChatEvent, ChatRequest};
 use crate::gate::LanGate;
-use crate::outside;
-use crate::vision;
+use crate::{courier, handshake, outside, vision};
 
 /// What a rig model's chat id starts with.
 const PREFIX: &str = "rig:";
@@ -44,9 +58,35 @@ const MEMORY_MOST: f64 = 4096.0;
 
 const GONE: &str = "That model is no longer on your rig plan.";
 
+/// How many even hardware slices a card may be cut into.
+pub const SLICE_COUNTS: [u8; 4] = [2, 3, 4, 7];
+/// The longest model file name.
+const FILE_MOST: usize = 200;
+/// The id the app signs a split with.
+const SPLIT_ID: &str = "rusty-business";
+/// How long the helper may take to start a split: Docker may fetch an image.
+const SPLIT_WAIT: Duration = Duration::from_secs(600);
+const NO_HELPER: &str = "Give the rig helper's address and key file first.";
+const HELPER_SILENT: &str = "The rig helper is not answering.";
+const HELPER_REFUSED: &str =
+    "The rig helper turned the split away. Check it holds the same key as your key file.";
+const HELPER_UNPROVEN: &str =
+    "The answer did not prove it came from the rig helper, so it was not shown.";
+
 // ---------------------------------------------------------------------------
 // The plan
 // ---------------------------------------------------------------------------
+
+/// How a card is split between its models.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Each model's server gets its share of the card's compute and memory.
+    #[default]
+    Shares,
+    /// The card is cut into even hardware slices, one model to each.
+    Slices,
+}
 
 /// One card on the rig.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -54,6 +94,11 @@ const GONE: &str = "That model is no longer on your rig plan.";
 pub struct Card {
     pub name: String,
     pub memory_gb: f64,
+    #[serde(default)]
+    pub mode: Mode,
+    /// How many slices, for a card in slices; 0 for a card in shares.
+    #[serde(default)]
+    pub slices: u8,
 }
 
 /// A model's share of one card, by the card's place in the plan.
@@ -83,7 +128,19 @@ pub struct RigModel {
     /// The memory the model needs, in GB, if the person knows it.
     #[serde(default)]
     pub needs_gb: Option<f64>,
+    /// The model's file in the rig's models folder, for the rig helper.
+    #[serde(default)]
+    pub file: Option<String>,
     pub shares: Vec<Share>,
+}
+
+/// The rig helper: where it listens, and the file that holds its key.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Helper {
+    pub address: String,
+    #[serde(default)]
+    pub key_file: String,
 }
 
 /// The rig as the person laid it out.
@@ -92,6 +149,8 @@ pub struct RigModel {
 pub struct Plan {
     pub cards: Vec<Card>,
     pub models: Vec<RigModel>,
+    #[serde(default)]
+    pub helper: Option<Helper>,
 }
 
 /// A name the window can show: trimmed, not empty, not too long, and with no
@@ -136,6 +195,51 @@ pub(crate) fn checked_address(raw: &str) -> Result<String, String> {
     engine::checked_base_url(url.as_str())
 }
 
+/// A model file's name: a plain `.gguf` name, with no folder in it.
+fn checked_file(file: &str, name: &str) -> Result<String, String> {
+    let file = file.trim();
+    let plain = file.len() <= FILE_MOST
+        && file.ends_with(".gguf")
+        && file.len() > ".gguf".len()
+        && file
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
+        && file
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && !file.contains("..");
+    if !plain {
+        return Err(format!(
+            "Give {name}'s file as a plain .gguf name in the rig's models folder, such as phi-4-q4.gguf."
+        ));
+    }
+    Ok(file.to_string())
+}
+
+/// The rig helper, checked: a private address, and a file that holds a key.
+fn checked_helper(helper: Option<&Helper>) -> Result<Option<Helper>, String> {
+    let Some(helper) = helper else {
+        return Ok(None);
+    };
+    let address = helper.address.trim();
+    let key_file = helper.key_file.trim();
+    if address.is_empty() && key_file.is_empty() {
+        return Ok(None);
+    }
+    let address = checked_address(address).map_err(|error| format!("The rig helper: {error}"))?;
+    if key_file.is_empty() {
+        return Err("Give the rig helper's key file: a split is always signed.".to_string());
+    }
+    // Read once, so a path that holds no key is refused now. The key is
+    // dropped at once.
+    outside::lan_key(key_file).map_err(|error| format!("The rig helper: {error}"))?;
+    Ok(Some(Helper {
+        address,
+        key_file: key_file.to_string(),
+    }))
+}
+
 /// The plan, checked before it is kept. Each model keeps its id, and a new
 /// one is given the next free one.
 pub(crate) fn checked_plan(plan: &Plan) -> Result<Plan, String> {
@@ -151,9 +255,19 @@ pub(crate) fn checked_plan(plan: &Plan) -> Result<Plan, String> {
     let mut cards = Vec::new();
     for (place, card) in plan.cards.iter().enumerate() {
         let what = format!("card {}", place + 1);
+        let name = checked_name(&card.name, &what)?;
+        let slices = match card.mode {
+            Mode::Shares => 0,
+            Mode::Slices if SLICE_COUNTS.contains(&card.slices) => card.slices,
+            Mode::Slices => {
+                return Err(format!("Cut {name} into 2, 3, 4, or 7 slices."));
+            }
+        };
         cards.push(Card {
-            name: checked_name(&card.name, &what)?,
             memory_gb: checked_memory(card.memory_gb, &what)?,
+            name,
+            mode: card.mode,
+            slices,
         });
     }
 
@@ -187,6 +301,10 @@ pub(crate) fn checked_plan(plan: &Plan) -> Result<Plan, String> {
             None => None,
             Some(needs) => Some(checked_memory(needs, &name)?),
         };
+        let file = match model.file.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(given) => Some(checked_file(given, &name)?),
+        };
         if model.shares.is_empty() {
             return Err(format!("Give {name} a share of at least one card."));
         }
@@ -201,6 +319,22 @@ pub(crate) fn checked_plan(plan: &Plan) -> Result<Plan, String> {
                 return Err(format!(
                     "{name}'s share of a card is from 1 to 100 percent."
                 ));
+            }
+            let card = &cards[share.card];
+            if card.mode == Mode::Slices {
+                if model.shares.len() != 1 {
+                    return Err(format!(
+                        "{name} is in a slice of {}, so it has no share of another card.",
+                        card.name
+                    ));
+                }
+                let slice = 100 / card.slices;
+                if share.percent != slice {
+                    return Err(format!(
+                        "{name}'s share of {} is one slice, {slice} percent.",
+                        card.name
+                    ));
+                }
             }
             if shares.iter().any(|kept: &Share| kept.card == share.card) {
                 return Err(format!(
@@ -225,6 +359,7 @@ pub(crate) fn checked_plan(plan: &Plan) -> Result<Plan, String> {
             model: id.to_string(),
             key_file,
             needs_gb,
+            file,
             shares,
         });
     }
@@ -254,7 +389,11 @@ pub(crate) fn checked_plan(plan: &Plan) -> Result<Plan, String> {
             kept.push(model.id.clone());
         }
     }
-    Ok(Plan { cards, models })
+    Ok(Plan {
+        cards,
+        models,
+        helper: checked_helper(plan.helper.as_ref())?,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -548,6 +687,238 @@ pub(crate) async fn run_chat(
     .await
 }
 
+// ---------------------------------------------------------------------------
+// Handing the split to the rig
+// ---------------------------------------------------------------------------
+
+/// The split the rig helper is sent. It holds no key and no path on this
+/// computer: a model's server reads its key from the rig's own keys folder.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Split {
+    cards: Vec<SplitCard>,
+    models: Vec<SplitModel>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SplitCard {
+    mode: Mode,
+    #[serde(skip_serializing_if = "is_zero")]
+    slices: u8,
+    memory_gb: f64,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SplitModel {
+    id: String,
+    file: String,
+    port: u16,
+    /// The model id its server answers to.
+    alias: String,
+    /// Whether its server asks for a key.
+    gated: bool,
+    shares: Vec<SplitShare>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SplitShare {
+    card: usize,
+    percent: u8,
+    /// Which of the card's slices, for a card in slices.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slice: Option<u8>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(value: &u8) -> bool {
+    *value == 0
+}
+
+fn host_and_port(address: &str) -> Option<(String, Option<u16>)> {
+    let url = reqwest::Url::parse(address).ok()?;
+    Some((url.host_str()?.to_string(), url.port()))
+}
+
+/// A list in words: "A", "A and B", or "A, B, and C".
+fn in_words(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [one, two] => format!("{one} and {two}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+    }
+}
+
+/// What the rig helper is sent for a checked plan. Each model must be on
+/// the helper's own computer, at a port of its own, with its file named.
+fn split_for(plan: &Plan) -> Result<Split, String> {
+    let helper = plan.helper.as_ref().ok_or(NO_HELPER)?;
+    let (helper_host, helper_port) = host_and_port(&helper.address).ok_or(NO_HELPER)?;
+    let helper_port = helper_port.unwrap_or(80);
+    let mut ports: Vec<(u16, &str)> = Vec::new();
+    let mut next_slice = vec![0u8; plan.cards.len()];
+    let mut models = Vec::new();
+    for model in &plan.models {
+        let name = &model.name;
+        let (host, port) = host_and_port(&model.address).unwrap_or_default();
+        if host != helper_host {
+            return Err(format!(
+                "{name} is at {}, and the rig helper is at {}. A split starts models on the helper's own computer.",
+                place_of(&model.address),
+                place_of(&helper.address)
+            ));
+        }
+        let Some(port) = port.filter(|port| *port >= 1024) else {
+            return Err(format!(
+                "Give {name}'s address with a port of its own from 1024 to 65535, such as {helper_host}:8091."
+            ));
+        };
+        if port == helper_port {
+            return Err(format!("{name} is at the rig helper's own port."));
+        }
+        if let Some((_, other)) = ports.iter().find(|(taken, _)| *taken == port) {
+            return Err(format!("{other} and {name} are at one port."));
+        }
+        ports.push((port, name));
+        let Some(file) = model.file.clone() else {
+            return Err(format!(
+                "Give {name}'s file, the .gguf in the rig's models folder."
+            ));
+        };
+        if !model
+            .model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'-'))
+            || !model
+                .model
+                .bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_alphanumeric())
+        {
+            return Err(format!(
+                "{name}'s model id has letters its server cannot be started with."
+            ));
+        }
+        let shares = model
+            .shares
+            .iter()
+            .map(|share| {
+                let sliced = plan.cards[share.card].mode == Mode::Slices;
+                SplitShare {
+                    card: share.card,
+                    percent: share.percent,
+                    slice: sliced.then(|| {
+                        let slice = next_slice[share.card];
+                        next_slice[share.card] += 1;
+                        slice
+                    }),
+                }
+            })
+            .collect();
+        models.push(SplitModel {
+            id: model.id.clone(),
+            file,
+            port,
+            alias: model.model.clone(),
+            gated: model.key_file.is_some(),
+            shares,
+        });
+    }
+    let cards = plan
+        .cards
+        .iter()
+        .map(|card| SplitCard {
+            mode: card.mode,
+            slices: card.slices,
+            memory_gb: card.memory_gb,
+        })
+        .collect();
+    Ok(Split { cards, models })
+}
+
+/// What the rig helper says, as the window may show it.
+#[derive(Debug, Default, Deserialize)]
+struct HelperSaid {
+    #[serde(default)]
+    started: Vec<String>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+fn their_words(words: &str) -> String {
+    words
+        .chars()
+        .filter(|letter| !letter.is_control())
+        .take(200)
+        .collect()
+}
+
+/// Sends the kept plan's split to the rig helper, signed, and reads the
+/// answer only once it proves it came from the helper. It runs only while
+/// the LAN gate is on.
+async fn hand_split(lan: &LanGate, rig: &Rig) -> Result<String, String> {
+    let plan = rig
+        .plan
+        .lock()
+        .map(|plan| plan.clone())
+        .map_err(|_| "The app could not take the rig plan.".to_string())?;
+    let split = split_for(&plan)?;
+    let helper = plan.helper.clone().ok_or(NO_HELPER)?;
+    let body = serde_json::to_vec(&split).map_err(|error| error.to_string())?;
+    lan.run(async {
+        let key = outside::lan_key(&helper.key_file)?;
+        let secret = handshake::secret_of(key.text());
+        drop(key);
+        let nonce = handshake::hex(&courier::random::<32>()?);
+        let said = handshake::sign(&secret, SPLIT_ID, &nonce, courier::seconds_now(), &body);
+        let response = engine::client()?
+            .post(format!("{}/split", helper.address))
+            .timeout(SPLIT_WAIT)
+            .header("Content-Type", "application/json")
+            .header(handshake::SIGNED, said)
+            .body(body.clone())
+            .send()
+            .await
+            .map_err(|_| HELPER_SILENT.to_string())?;
+        let proof = response
+            .headers()
+            .get(handshake::PROOF)
+            .and_then(|value| value.to_str().ok());
+        if !handshake::proven(&secret, &nonce, proof) {
+            return Err(if response.status().as_u16() == 401 {
+                HELPER_REFUSED.to_string()
+            } else {
+                HELPER_UNPROVEN.to_string()
+            });
+        }
+        let status = response.status();
+        let answer: HelperSaid = response.json().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(match answer.error {
+                Some(words) => format!("The rig helper said: {}", their_words(&words)),
+                None => format!("The rig helper answered {}.", status.as_u16()),
+            });
+        }
+        let names: Vec<String> = plan
+            .models
+            .iter()
+            .filter(|model| answer.started.contains(&model.id))
+            .map(|model| model.name.clone())
+            .collect();
+        Ok(if plan.models.is_empty() {
+            "The rig helper stopped every model.".to_string()
+        } else if names.is_empty() {
+            "The rig helper started none of the models.".to_string()
+        } else {
+            format!("The rig helper started {}.", in_words(&names))
+        })
+    })
+    .await
+}
+
 #[tauri::command]
 pub fn rig_status(rig: tauri::State<'_, Rig>) -> RigView {
     rig.view()
@@ -556,6 +927,14 @@ pub fn rig_status(rig: tauri::State<'_, Rig>) -> RigView {
 #[tauri::command]
 pub fn save_rig(rig: tauri::State<'_, Rig>, plan: Plan) -> Result<RigView, String> {
     rig.save(&plan)
+}
+
+#[tauri::command]
+pub async fn send_split(
+    lan: tauri::State<'_, LanGate>,
+    rig: tauri::State<'_, Rig>,
+) -> Result<String, String> {
+    hand_split(&lan, &rig).await
 }
 
 #[cfg(test)]
@@ -580,6 +959,8 @@ mod tests {
 
     fn card(name: &str, memory_gb: f64) -> Card {
         Card {
+            mode: Mode::Shares,
+            slices: 0,
             name: name.to_string(),
             memory_gb,
         }
@@ -724,6 +1105,7 @@ mod tests {
     fn rig_with(place: &Path, models: Vec<RigModel>) -> Rig {
         let rig = Rig::new(place.join("rig.json"));
         rig.save(&Plan {
+            helper: None,
             cards: vec![card("Card one", 96.0), card("Card two", 96.0)],
             models,
         })
@@ -735,6 +1117,7 @@ mod tests {
     fn a_plan_is_checked_before_it_is_kept() {
         let cards = vec![card("Card one", 96.0), card("Card two", 48.0)];
         let good = Plan {
+            helper: None,
             cards: cards.clone(),
             models: vec![model("Phi", "192.168.1.20:8091", &[(0, 50), (1, 25)])],
         };
@@ -757,6 +1140,7 @@ mod tests {
         refused(many, "a seventeenth model");
         refused(
             Plan {
+                helper: None,
                 cards: Vec::new(),
                 models: good.models.clone(),
             },
@@ -822,6 +1206,7 @@ mod tests {
     #[test]
     fn each_model_keeps_its_id_and_a_new_one_takes_the_next_free() {
         let mut plan = Plan {
+            helper: None,
             cards: vec![card("Card one", 96.0)],
             models: vec![
                 model("A", "192.168.1.20:8091", &[(0, 10)]),
@@ -849,6 +1234,7 @@ mod tests {
         let mut small = model("Small", "192.168.1.20:8092", &[(1, 30)]);
         small.needs_gb = Some(40.0);
         let plan = checked_plan(&Plan {
+            helper: None,
             cards: vec![card("One", 96.0), card("Two", 96.0), card("Three", 48.0)],
             models: vec![big, small],
         })
@@ -897,6 +1283,7 @@ mod tests {
         assert_eq!(rig.view().plan, Plan::default(), "a new rig has a plan");
         let view = rig
             .save(&Plan {
+                helper: None,
                 cards: vec![card("Card one", 96.0)],
                 models: vec![model("Phi", "192.168.1.20:8091", &[(0, 40)])],
             })
@@ -918,6 +1305,7 @@ mod tests {
         // A refused plan changes nothing.
         assert!(
             rig.save(&Plan {
+                helper: None,
                 cards: vec![card("", 1.0)],
                 models: Vec::new()
             })
@@ -1072,6 +1460,505 @@ mod tests {
         .unwrap_err();
         assert_eq!(error, vision::STAYS_HERE);
         assert!(seen.lock().unwrap().is_empty());
+        fs::remove_dir_all(&place).unwrap();
+    }
+
+    // Brad, 2026-11-25: "I can assign a model to a worker node, or logically
+    // split it's resource parts. this requires containerization, and heavy
+    // orchistration". His answers, 2026-11-28: "Own helper + Compose",
+    // "Both", "You pick the cards", and "Split yes, models if set".
+
+    /// The rig helper's key in these tests, made up.
+    const HELPER_KEY: &str = "rig-helper-key-for-a-test-only";
+
+    fn sliced(name: &str, memory_gb: f64, slices: u8) -> Card {
+        Card {
+            mode: Mode::Slices,
+            slices,
+            ..card(name, memory_gb)
+        }
+    }
+
+    fn filed(mut model: RigModel, file: &str) -> RigModel {
+        model.file = Some(file.to_string());
+        model
+    }
+
+    /// A key file for the rig helper, made up for the test.
+    fn helper_key(place: &Path) -> String {
+        let file = place.join("helper.key");
+        fs::write(&file, format!("{HELPER_KEY}\n")).unwrap();
+        file.to_string_lossy().into_owned()
+    }
+
+    /// A stand-in rig helper for one split. `answer` gets the request's
+    /// signed header and body, and gives the status line, the headers, and
+    /// the body. It keeps the whole request, and counts the times it is
+    /// reached.
+    #[allow(clippy::type_complexity)]
+    fn fake_helper(
+        answer: impl Fn(&str, &[u8]) -> (String, String, String) + Send + 'static,
+    ) -> (String, Arc<Mutex<String>>, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let seen = Arc::new(Mutex::new(String::new()));
+        let reached = Arc::new(AtomicUsize::new(0));
+        let (kept, count) = (seen.clone(), reached.clone());
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            count.fetch_add(1, Ordering::SeqCst);
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            let (head, body) = loop {
+                let Ok(read) = stream.read(&mut buffer) else {
+                    return;
+                };
+                if read == 0 {
+                    return;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                let text = String::from_utf8_lossy(&request).to_string();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let length = text[..end]
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= end + 4 + length {
+                        break (text[..end].to_string(), request[end + 4..].to_vec());
+                    }
+                }
+            };
+            *kept.lock().unwrap() = String::from_utf8_lossy(&request).to_string();
+            let signed = head
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case(handshake::SIGNED)
+                        .then(|| value.trim().to_string())
+                })
+                .unwrap_or_default();
+            let (status, headers, said) = answer(&signed, &body);
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n{said}",
+                    said.len()
+                )
+                .as_bytes(),
+            );
+        });
+        (address, seen, reached)
+    }
+
+    /// The helper as rig-helper.mjs is: it checks the signature, and proves
+    /// its answer.
+    fn true_helper(signed: &str, body: &[u8]) -> (String, String, String) {
+        let secret = handshake::secret_of(HELPER_KEY);
+        let Some(read) = handshake::read(signed) else {
+            return ("401 Unauthorized".into(), String::new(), "{}".into());
+        };
+        if read.id != SPLIT_ID || !handshake::holds(&read, &secret, body, courier::seconds_now()) {
+            return ("401 Unauthorized".into(), String::new(), "{}".into());
+        }
+        let split: serde_json::Value = serde_json::from_slice(body).unwrap();
+        let started: Vec<_> = split["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|model| model["id"].clone())
+            .collect();
+        (
+            "200 OK".into(),
+            format!(
+                "{}: {}\r\n",
+                handshake::PROOF,
+                handshake::proof(&secret, &read.nonce)
+            ),
+            serde_json::json!({ "started": started }).to_string(),
+        )
+    }
+
+    fn rig_split(place: &Path, helper: &str, models: Vec<RigModel>) -> Rig {
+        let rig = Rig::new(place.join("rig.json"));
+        rig.save(&Plan {
+            cards: vec![sliced("Card one", 96.0, 2), card("Card two", 48.0)],
+            models,
+            helper: Some(Helper {
+                address: helper.to_string(),
+                key_file: helper_key(place),
+            }),
+        })
+        .unwrap();
+        rig
+    }
+
+    #[test]
+    fn a_card_is_split_in_shares_or_in_slices() {
+        let place = folder("modes");
+        let plan = |cards: Vec<Card>, models: Vec<RigModel>| {
+            checked_plan(&Plan {
+                cards,
+                models,
+                helper: None,
+            })
+        };
+        // A card in shares has no slices, whatever was sent.
+        let mut loose = card("Card one", 96.0);
+        loose.slices = 4;
+        assert_eq!(plan(vec![loose], Vec::new()).unwrap().cards[0].slices, 0);
+        for slices in SLICE_COUNTS {
+            let share = 100 / slices;
+            let models = (0..slices)
+                .map(|n| {
+                    model(
+                        &format!("M{n}"),
+                        &format!("192.168.1.20:{}", 8091 + u16::from(n)),
+                        &[(0, share)],
+                    )
+                })
+                .collect();
+            let kept = plan(vec![sliced("Card one", 96.0, slices)], models).unwrap();
+            assert_eq!(kept.cards[0].mode, Mode::Slices);
+            assert_eq!(kept.models.len(), usize::from(slices));
+        }
+        for slices in [0, 1, 5, 6, 8] {
+            assert_eq!(
+                plan(vec![sliced("Card one", 96.0, slices)], Vec::new()).unwrap_err(),
+                "Cut Card one into 2, 3, 4, or 7 slices."
+            );
+        }
+        let two = || vec![sliced("Card one", 96.0, 2), card("Card two", 48.0)];
+        assert_eq!(
+            plan(two(), vec![model("Phi", "192.168.1.20:8091", &[(0, 40)])]).unwrap_err(),
+            "Phi's share of Card one is one slice, 50 percent."
+        );
+        assert_eq!(
+            plan(
+                two(),
+                vec![model("Phi", "192.168.1.20:8091", &[(0, 50), (1, 25)])]
+            )
+            .unwrap_err(),
+            "Phi is in a slice of Card one, so it has no share of another card."
+        );
+        // A third model in a card of two slices.
+        let three = (0..3)
+            .map(|n| model(&format!("M{n}"), "192.168.1.20:8091", &[(0, 50)]))
+            .collect();
+        assert_eq!(
+            plan(two(), three).unwrap_err(),
+            "Card one is shared past 100 percent."
+        );
+        // A model's file is a plain .gguf name.
+        let good = plan(
+            two(),
+            vec![filed(
+                model("Phi", "192.168.1.20:8091", &[(1, 25)]),
+                " phi-4.Q4_K_M.gguf ",
+            )],
+        )
+        .unwrap();
+        assert_eq!(good.models[0].file.as_deref(), Some("phi-4.Q4_K_M.gguf"));
+        for bad in [
+            "../phi.gguf",
+            "/models/phi.gguf",
+            "phi.bin",
+            ".gguf",
+            "-phi.gguf",
+            "phi gguf.gguf",
+            "a..b.gguf",
+        ] {
+            assert!(
+                plan(
+                    two(),
+                    vec![filed(model("Phi", "192.168.1.20:8091", &[(1, 25)]), bad)]
+                )
+                .is_err(),
+                "{bad}"
+            );
+        }
+        // The helper: none, or an address on the private network and a key.
+        let with = |address: &str, key_file: &str| {
+            checked_plan(&Plan {
+                helper: Some(Helper {
+                    address: address.to_string(),
+                    key_file: key_file.to_string(),
+                }),
+                ..Plan::default()
+            })
+        };
+        let key = helper_key(&place);
+        assert_eq!(with(" ", "").unwrap().helper, None);
+        assert_eq!(
+            with("192.168.1.20:8090", &key)
+                .unwrap()
+                .helper
+                .unwrap()
+                .address,
+            "http://192.168.1.20:8090/v1"
+        );
+        assert_eq!(
+            with("192.168.1.20:8090", "").unwrap_err(),
+            "Give the rig helper's key file: a split is always signed."
+        );
+        assert!(with("8.8.8.8:8090", &key).is_err());
+        assert!(
+            with(
+                "192.168.1.20:8090",
+                &place.join("none.key").to_string_lossy()
+            )
+            .is_err()
+        );
+        fs::remove_dir_all(&place).unwrap();
+    }
+
+    #[test]
+    fn a_split_is_signed_the_way_the_helper_checks_it() {
+        // The same numbers scripts/rig-helper.test.mjs pins, so the two sides
+        // cannot drift apart by a byte.
+        let secret = handshake::secret_of("the rig helper key, for a test only");
+        assert_eq!(
+            secret,
+            "9cda24a66b939c427b299416bd907aa1350fc566377a5ffaf2e3d91b1fbfe060"
+        );
+        let nonce = "a".repeat(64);
+        assert_eq!(
+            handshake::sign(
+                &secret,
+                SPLIT_ID,
+                &nonce,
+                1000,
+                br#"{"cards":[],"models":[]}"#
+            ),
+            format!(
+                "id=rusty-business, nonce={nonce}, time=1000, mac=addd8ad300f590e64b0973319494b0596ec36f0c242e6f19ee0247a4f6d25ddf"
+            )
+        );
+        assert_eq!(
+            handshake::proof(&secret, &nonce),
+            "7223fa231c8be34226287a0ddb8cf1b3fd6f6c82813da78bf32a710d144d8b5f"
+        );
+        // The body the helper is sent for an empty plan.
+        let empty = split_for(&Plan {
+            helper: Some(Helper {
+                address: "http://127.0.0.1:8090/v1".to_string(),
+                key_file: String::new(),
+            }),
+            ..Plan::default()
+        })
+        .unwrap();
+        assert_eq!(
+            serde_json::to_string(&empty).unwrap(),
+            r#"{"cards":[],"models":[]}"#
+        );
+    }
+
+    #[test]
+    fn a_split_goes_signed_to_the_helper_and_its_answer_proves_itself() {
+        let place = folder("split");
+        let (helper, seen, _) = fake_helper(true_helper);
+        let host_port = |port: u16| format!("127.0.0.1:{port}");
+        let mut gated = model("Two", &host_port(8092), &[(0, 50)]);
+        gated.key_file = Some({
+            let file = place.join("model.key");
+            fs::write(&file, "model-key-for-a-test-only\n").unwrap();
+            file.to_string_lossy().into_owned()
+        });
+        let rig = rig_split(
+            &place,
+            &helper,
+            vec![
+                filed(model("One", &host_port(8091), &[(0, 50)]), "one.gguf"),
+                filed(gated, "two.gguf"),
+                filed(model("Three", &host_port(8093), &[(1, 100)]), "three.gguf"),
+            ],
+        );
+        assert_eq!(
+            block_on(hand_split(&lan(&place, true), &rig)).unwrap(),
+            "The rig helper started One, Two, and Three."
+        );
+        let sent = seen.lock().unwrap().clone();
+        assert!(sent.starts_with("POST /v1/split HTTP/1.1\r\n"), "{sent}");
+        let body = &sent[sent.find("\r\n\r\n").unwrap() + 4..];
+        let split: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(
+            split,
+            serde_json::json!({
+                "cards": [
+                    { "mode": "slices", "slices": 2, "memoryGb": 96.0 },
+                    { "mode": "shares", "memoryGb": 48.0 },
+                ],
+                "models": [
+                    { "id": "m1", "file": "one.gguf", "port": 8091, "alias": "phi-4-q4", "gated": false,
+                      "shares": [{ "card": 0, "percent": 50, "slice": 0 }] },
+                    { "id": "m2", "file": "two.gguf", "port": 8092, "alias": "phi-4-q4", "gated": true,
+                      "shares": [{ "card": 0, "percent": 50, "slice": 1 }] },
+                    { "id": "m3", "file": "three.gguf", "port": 8093, "alias": "phi-4-q4", "gated": false,
+                      "shares": [{ "card": 1, "percent": 100 }] },
+                ],
+            })
+        );
+        // No key, and no path on this computer, crosses the network.
+        for kept in [
+            "the rig helper key",
+            "a model key",
+            "model.key",
+            "helper.key",
+            "authorization",
+        ] {
+            assert!(
+                !sent.to_lowercase().contains(kept),
+                "the split carries {kept}"
+            );
+        }
+
+        // An answer with no proof, or a wrong one, is never shown.
+        for (status, headers) in [
+            ("200 OK", String::new()),
+            (
+                "200 OK",
+                format!("{}: {}\r\n", handshake::PROOF, "0".repeat(64)),
+            ),
+            ("500 Internal Server Error", String::new()),
+        ] {
+            let (helper, _, _) = fake_helper(move |_, _| {
+                (
+                    status.into(),
+                    headers.clone(),
+                    r#"{"started":["m1"],"error":"look here"}"#.into(),
+                )
+            });
+            let rig = rig_split(
+                &place,
+                &helper,
+                vec![filed(
+                    model("One", &host_port(8091), &[(0, 50)]),
+                    "one.gguf",
+                )],
+            );
+            assert_eq!(
+                block_on(hand_split(&lan(&place, true), &rig)).unwrap_err(),
+                HELPER_UNPROVEN
+            );
+        }
+        // A proven answer that started none of them says so.
+        let (helper, _, _) = fake_helper(|signed, _| {
+            let secret = handshake::secret_of(HELPER_KEY);
+            let nonce = handshake::read(signed).unwrap().nonce;
+            (
+                "200 OK".into(),
+                format!(
+                    "{}: {}\r\n",
+                    handshake::PROOF,
+                    handshake::proof(&secret, &nonce)
+                ),
+                r#"{"started":[]}"#.into(),
+            )
+        });
+        let rig = rig_split(
+            &place,
+            &helper,
+            vec![filed(
+                model("One", &host_port(8091), &[(0, 50)]),
+                "one.gguf",
+            )],
+        );
+        assert_eq!(
+            block_on(hand_split(&lan(&place, true), &rig)).unwrap(),
+            "The rig helper started none of the models."
+        );
+        // A split the helper turns away.
+        let (helper, _, _) =
+            fake_helper(|_, _| ("401 Unauthorized".into(), String::new(), "{}".into()));
+        let rig = rig_split(&place, &helper, Vec::new());
+        assert_eq!(
+            block_on(hand_split(&lan(&place, true), &rig)).unwrap_err(),
+            HELPER_REFUSED
+        );
+        // A proven refusal is shown in the helper's words, cut short.
+        let (helper, _, _) = fake_helper(|signed, _| {
+            let secret = handshake::secret_of(HELPER_KEY);
+            let nonce = handshake::read(signed).unwrap().nonce;
+            (
+                "400 Bad Request".into(),
+                format!("{}: {}\r\n", handshake::PROOF, handshake::proof(&secret, &nonce)),
+                serde_json::json!({ "error": format!("m1's file is missing.\u{7}{}", "x".repeat(300)) }).to_string(),
+            )
+        });
+        let rig = rig_split(&place, &helper, Vec::new());
+        let error = block_on(hand_split(&lan(&place, true), &rig)).unwrap_err();
+        assert!(
+            error.starts_with("The rig helper said: m1's file is missing.x"),
+            "{error}"
+        );
+        assert_eq!(error.chars().count(), "The rig helper said: ".len() + 200);
+        // A split with no models stops them all.
+        let (helper, _, _) = fake_helper(true_helper);
+        let rig = rig_split(&place, &helper, Vec::new());
+        assert_eq!(
+            block_on(hand_split(&lan(&place, true), &rig)).unwrap(),
+            "The rig helper stopped every model."
+        );
+        fs::remove_dir_all(&place).unwrap();
+    }
+
+    #[test]
+    fn no_split_goes_with_the_lan_gate_off_or_off_the_helpers_computer() {
+        let place = folder("split-off");
+        let (helper, _, reached) = fake_helper(true_helper);
+        let (helper_host, helper_port) = helper.split_once(':').unwrap();
+        let one = |address: &str| filed(model("One", address, &[(1, 50)]), "one.gguf");
+        let rig = rig_split(&place, &helper, vec![one(&format!("{helper_host}:8091"))]);
+        assert_eq!(
+            block_on(hand_split(&lan(&place, false), &rig)).unwrap_err(),
+            "The LAN gate is off. Turn it on to use your LAN server."
+        );
+        // No helper on the plan.
+        let bare = rig_with(&place, Vec::new());
+        assert_eq!(
+            block_on(hand_split(&lan(&place, true), &bare)).unwrap_err(),
+            NO_HELPER
+        );
+        for (models, words) in [
+            (
+                vec![one("192.168.1.21:8091")],
+                "A split starts models on the helper's own computer.",
+            ),
+            (
+                vec![one(helper_host)],
+                "with a port of its own from 1024 to 65535",
+            ),
+            (
+                vec![one(&format!("{helper_host}:80"))],
+                "with a port of its own from 1024 to 65535",
+            ),
+            (vec![one(&helper)], "is at the rig helper's own port."),
+            (
+                vec![one(&format!("{helper_host}:8091")), {
+                    let mut two = one(&format!("{helper_host}:8091"));
+                    two.name = "Two".to_string();
+                    two
+                }],
+                "One and Two are at one port.",
+            ),
+            (
+                vec![model("One", &format!("{helper_host}:8091"), &[(1, 50)])],
+                "Give One's file, the .gguf in the rig's models folder.",
+            ),
+        ] {
+            let rig = rig_split(&place, &helper, models);
+            let error = block_on(hand_split(&lan(&place, true), &rig)).unwrap_err();
+            assert!(error.contains(words), "{error}");
+        }
+        assert_eq!(reached.load(Ordering::SeqCst), 0, "the helper was reached");
+        assert!(helper_port.parse::<u16>().is_ok());
         fs::remove_dir_all(&place).unwrap();
     }
 }

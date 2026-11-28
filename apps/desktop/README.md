@@ -325,15 +325,53 @@ models on this computer still take their turns.
    `192.168.1.20:8091`), the model's id on that server, which must be on the
    app's list, and, if the server asks for one, the path to a file that holds
    its key.
-4. Give each model its share of one card or more with the sliders. Each card
-   shows as a pie of the models that share it, and each model says what its
-   shares come to, in cards and in GB.
-5. Select **Save**. The rig's models join the models you can pick in the
+4. Split each card **In shares (MPS)**, where its models share the card's
+   compute and memory, or **In slices (MIG)**, where each model gets a slice
+   of its own: 2, 3, 4, or 7 slices to a card.
+5. Give each model its share of one card or more with the sliders. A card in
+   slices moves a whole slice at a time. Each card shows as a pie of the
+   models that share it, and each model says what its shares come to, in
+   cards and in GB.
+6. Select **Save**. The rig's models join the models you can pick in the
    chat.
 
 The app works out each model's split across the cards, such as `2,2,1`,
-for the server's `--tensor-split`; for now you start each server with it
-yourself. A picture never goes to the rig.
+for the server's `--tensor-split`. A picture never goes to the rig.
+
+### The rig helper
+
+The rig helper starts the rig's servers for you, one llama-server to a
+model, with Docker Compose. It runs on the rig, with Node and nothing else
+installed for it.
+
+1. On the rig, put each model's `.gguf` file in one folder. For each model
+   whose server asks for a key, put the same key its key file holds here in
+   a keys folder on the rig, under the name the pane gives below the model
+   once it is saved, such as `m1.key`. Make a file that holds the helper's
+   key, and copy it to this computer too.
+2. For a card in shares, start the MPS daemon on the rig:
+   `nvidia-cuda-mps-control -d`. For a card in slices, turn MIG on and make
+   the slices, such as two for card 0:
+   `sudo nvidia-smi -i 0 -mig 1`, then `sudo nvidia-smi mig -i 0 -cgi <profile>,<profile> -C`,
+   where `nvidia-smi mig -lgip` lists the profiles the card has.
+3. Start the helper at the rig's own private address:
+
+   ```sh
+   node scripts/rig-helper.mjs --listen 192.168.1.20:8090 --key ~/rig/helper.key \
+     --models ~/rig/models --keys ~/rig/keys
+   ```
+
+   With `--dry-run` it prints the compose file it would run, and runs
+   nothing.
+4. In the Rig pane, give each model the name of its file on the rig, and
+   give the helper's address and the path to its key file on this computer.
+5. With the LAN gate on, select **Send the split**. The helper starts each
+   model's server and stops any no longer on the split, and the pane says
+   which it started.
+
+The split is signed, and the helper's answer is shown only once it proves it
+came from the helper. No key crosses the network: a model's key stays on the
+rig, and the helper's key never leaves either file.
 
 To try the pane with no cards, start a stand-in rig on this computer: four
 small servers, at ports 8091 to 8094, that answer a word at a time.

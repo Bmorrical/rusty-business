@@ -143,6 +143,18 @@ I want to hear about:
   in a file only you can read, and holds the path to a key, never the key.
   Anyone on the network can read what crosses plain http: use the rig on a
   network you trust.
+- **The rig helper takes only a signed split.** Send the split, under
+  Settings, Rig, hands the rig helper the cards, shares, slices, model files,
+  and ports, only while the LAN gate is on and only to an address on the
+  private network. It is signed with the helper's key the way one install
+  signs a request to another: the helper turns away a split whose signature
+  does not hold, one more than two minutes off, or one sent before, and the
+  app shows the helper's answer only once it proves it came from the helper.
+  The split never holds a key: a model whose server asks for one reads it
+  on the rig, from the helper's keys folder. The helper listens only on a
+  private address, writes its compose file readable by its own account
+  alone, and runs Docker without a shell. The helper's key file is read only
+  in Rust and never reaches the page.
 - **Another install is asked only through its handshake.** Two Rusty
   Business™ installs on your private network pair the way a courier app
   does: the other install shows a six-digit code under Settings, Couriers,

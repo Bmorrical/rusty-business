@@ -9,8 +9,11 @@
 // rig.rs loses those words or one of those tests, when a rig model waits for
 // the turn the models here take, when the page stops asking the rig's models
 // at once or Stop stops only one of them, when the Rig pane loses a pie, a
-// slider, or Save, when a key can reach the page, or when SECURITY.md and the
-// desktop README stop saying what the rig does.
+// slider, or Save, when a key can reach the page, when the split goes
+// unsigned, past the LAN gate, or with a key in it, or its answer is read
+// before its proof, when the pane stops picking shares or slices for a card
+// or sending the split, or when SECURITY.md and the desktop README stop
+// saying what the rig and its helper do.
 //
 // The checks read the files as text, so nothing has to be installed to run
 // them.
@@ -39,6 +42,10 @@ const RIG_TESTS = [
   'turning_the_lan_gate_off_stops_a_rig_answer',
   'the_key_goes_in_its_header_and_never_to_the_window',
   'a_picture_never_goes_to_the_rig',
+  'a_card_is_split_in_shares_or_in_slices',
+  'a_split_is_signed_the_way_the_helper_checks_it',
+  'a_split_goes_signed_to_the_helper_and_its_answer_proves_itself',
+  'no_split_goes_with_the_lan_gate_off_or_off_the_helpers_computer',
 ];
 
 function read(file) {
@@ -59,7 +66,8 @@ function functionOf(app, name) {
 
 /** One Rust struct's body, without its comments. */
 function structOf(source, name) {
-  const start = source.indexOf(`pub struct ${name} {`);
+  const found = source.match(new RegExp(`\\n(?:pub )?struct ${name} \\{`));
+  const start = found ? found.index : -1;
   assert.ok(start >= 0, `${RIG} has no ${name}`);
   return source.slice(start, source.indexOf('\n}', start) + 2).replace(/^\s*\/\/\/.*$/gm, '');
 }
@@ -72,7 +80,7 @@ test("rig.rs keeps Brad's words and every test that keeps the rig", () => {
     assert.match(rig, new RegExp(`#\\[test\\]\\s+fn ${name}\\(`), `${RIG} has lost the test ${name}`);
   }
   assert.match(read(LIB), /^mod rig;$/m, `${LIB} no longer builds the rig`);
-  for (const name of ['rig_status', 'save_rig']) {
+  for (const name of ['rig_status', 'save_rig', 'send_split']) {
     assert.ok(read(LIB).includes(`rig::${name},`), `${LIB} no longer registers ${name}`);
   }
   assert.ok(read(LIB).includes('app.manage(rig::Rig::new(data.join("rig.json")));'), 'the plan is no longer kept in the app folder');
@@ -129,7 +137,7 @@ test('the Rig pane shows a pie per card and a slider per model, and saves', () =
     'v-for="(card, place) in rigDraft.cards" :key="place" class="rig-share"',
     'type="range"',
     ':max="roomFor(rigDraft, index, place)"',
-    ':step="SHARE_STEP"',
+    ':step="stepFor(rigDraft, place)"',
     'rigDraft = withCard(rigDraft)',
     'rigDraft = withModel(rigDraft)',
     '@click="saveRig"',
@@ -145,7 +153,7 @@ test('the Rig pane shows a pie per card and a slider per model, and saves', () =
 
 test('no key can reach the page: the plan holds only the path to one', () => {
   const rig = read(RIG);
-  for (const name of ['Card', 'Share', 'RigModel', 'Plan', 'Slice', 'CardView', 'ModelView', 'RigView']) {
+  for (const name of ['Card', 'Share', 'RigModel', 'Helper', 'Plan', 'Slice', 'CardView', 'ModelView', 'RigView', 'Split', 'SplitCard', 'SplitModel', 'SplitShare', 'HelperSaid']) {
     const body = structOf(rig, name).replace(/\bkey_file\b/g, '');
     assert.doesNotMatch(body, /\b(?:key|secret|token|password)\b/i, `${name}, which the page is sent, holds a key`);
   }
@@ -155,6 +163,9 @@ test('no key can reach the page: the plan holds only the path to one', () => {
     assert.ok(start >= 0, `${RIG} has no command ${name}`);
     assert.match(rig.slice(start, rig.indexOf('{', start)), /-> (?:Result<RigView, String>|RigView)\s*$/, `${name} sends the page more than the plan and its view`);
   }
+  const send = rig.indexOf('pub async fn send_split(');
+  assert.ok(send >= 0, `${RIG} has no command send_split`);
+  assert.match(rig.slice(send, rig.indexOf('{', send)), /-> Result<String, String>\s*$/, 'send_split sends the page more than a line of words');
 });
 
 test('SECURITY.md and the desktop README say what the rig does', () => {
@@ -171,4 +182,75 @@ test('SECURITY.md and the desktop README say what the rig does', () => {
   assert.match(desktop, /^## Rig$/m, 'the desktop README has lost its Rig section');
   assert.ok(desktop.includes('node scripts/fake-rig.mjs'), 'the desktop README no longer says how to try the rig with no cards');
   assert.ok(desktop.includes('--tensor-split'), 'the desktop README no longer says what the split is for');
+  for (const promise of [
+    'The rig helper takes only a signed split.',
+    "the app shows the helper's answer only once it proves it came from the helper",
+    'The split never holds a key: a model whose server asks for one reads it on the rig',
+    'The helper listens only on a private address',
+    'runs Docker without a shell',
+  ]) {
+    assert.ok(security.includes(promise), `SECURITY.md no longer says: ${promise}`);
+  }
+  const helper = flat(desktop.slice(desktop.indexOf('### The rig helper'), desktop.indexOf('## Installs')));
+  for (const step of [
+    'node scripts/rig-helper.mjs --listen',
+    'nvidia-cuda-mps-control -d',
+    'nvidia-smi mig -lgip',
+    'With `--dry-run` it prints the compose file',
+    'select **Send the split**',
+    "the helper's answer is shown only once it proves it came from the helper",
+    "No key crosses the network",
+  ]) {
+    assert.ok(helper.includes(step), `the desktop README's rig helper steps no longer say: ${step}`);
+  }
+});
+
+// Brad, 2026-11-25: "I can assign a model to a worker node, or logically split
+// it's resource parts. this requires containerization, and heavy
+// orchistration". His answers, 2026-11-28: "Own helper + Compose", "Both",
+// "You pick the cards", and "Split yes, models if set".
+test('the split goes to the rig helper signed, past the LAN gate, and is read only once proven', () => {
+  const rig = read(RIG);
+  assert.ok(flat(rig.slice(0, rig.indexOf('\nuse '))).includes('"I can assign a model to a worker node, or logically split it\'s resource parts. this requires containerization, and heavy orchistration"'), `${RIG} no longer quotes the ask for the split`);
+  const start = rig.indexOf('async fn hand_split(');
+  const hand = rig.slice(start, rig.indexOf('\n}', start));
+  const gate = hand.indexOf('lan.run(async {');
+  assert.ok(gate >= 0, 'the split goes past the LAN gate');
+  assert.ok(hand.indexOf('.post(') > gate, 'the split is sent before the LAN gate is asked');
+  assert.ok(hand.includes('.header(handshake::SIGNED, said)'), 'the split goes unsigned');
+  assert.ok(hand.includes('handshake::sign(&secret, SPLIT_ID, &nonce, courier::seconds_now(), &body)'), 'the split is not signed over its body, its number, and its time');
+  const proven = hand.indexOf('if !handshake::proven(&secret, &nonce, proof) {');
+  assert.ok(proven >= 0, "the helper's proof is no longer checked");
+  assert.ok(!/(?<!key)\.(?:json|text|bytes|bytes_stream|chunk)\(\)/.test(hand.slice(0, proven)), "the helper's answer is read before its proof is checked");
+  assert.ok(hand.includes('drop(key);'), 'the key is kept past signing');
+  assert.equal((rig.match(/\.post\(/g) ?? []).length, 1, 'the rig helper is sent something other than the split');
+  assert.ok(rig.includes('pub const SLICE_COUNTS: [u8; 4] = [2, 3, 4, 7];'), 'a card can be cut into slices MIG does not give');
+  for (const name of ['Split', 'SplitCard', 'SplitModel', 'SplitShare']) {
+    assert.doesNotMatch(structOf(rig, name), /\b(?:key|key_file|secret|token|password)\b/i, `${name}, which the rig helper is sent, holds a key or the path to one`);
+  }
+});
+
+test('the Rig pane picks shares or slices per card, takes a file per model, and sends the split', () => {
+  const app = read(APP);
+  const start = app.indexOf(`settingsTab === 'rig'" class="settings-pane">`);
+  const pane = app.slice(start, app.indexOf('<div v-else-if="settingsTab', start + 1));
+  for (const part of [
+    '@change="rigDraft = withMode(rigDraft, place, $event.target.value)"',
+    '<option value="shares">In shares (MPS)</option>',
+    '<option value="slices">In slices (MIG)</option>',
+    '<option v-for="count in SLICE_COUNTS" :key="count" :value="count">{{ count }}</option>',
+    'v-model="model.file"',
+    'v-model="rigDraft.helper.address"',
+    'v-model="rigDraft.helper.keyFile"',
+    '<div v-if="lanGate && rigDraft.helper.address.trim()" class="settings-actions">',
+    '@click="sendSplit">Send the split</button>',
+    'A split is always signed',
+    "the same key goes in the helper's keys folder as {{ model.id }}.key",
+  ]) {
+    assert.ok(pane.includes(part), `the Rig pane has lost ${part}`);
+  }
+  const send = functionOf(app, 'sendSplit');
+  const save = send.indexOf('invoke("save_rig", { plan: planOf(rigDraft.value) })');
+  assert.ok(save >= 0 && save < send.indexOf('invoke("send_split")'), 'the split is sent before the plan is checked and kept');
+  assert.doesNotMatch(send, /invoke\("send_split",/, 'the page sends the split itself, not the plan Rust kept');
 });

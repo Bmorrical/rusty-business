@@ -123,12 +123,16 @@ import {
   planOf,
   rigModels as rigOffered,
   roomFor,
-  SHARE_STEP,
   shareLine,
+  SLICE_COUNTS,
+  slicesFree,
+  stepFor,
   withCard,
+  withMode,
   withModel,
   withoutCard,
   withoutModel,
+  withSlices,
 } from "./rig.js";
 import { canPair, installModels as installOffered, installsLine, troubleOf } from "./installs.js";
 import { LIMIT_LEAST, LIMIT_MOST, limitOf, switchWord } from "./rules.js";
@@ -212,7 +216,7 @@ const courierNote = ref("");
 // edits a draft; Rust checks and keeps the plan, and works out what it comes
 // to. No key ever comes to the page, only the path to its file.
 const rig = ref({ plan: { cards: [], models: [] }, cards: [], models: [] });
-const rigDraft = ref({ cards: [], models: [] });
+const rigDraft = ref({ cards: [], models: [], helper: { address: "", keyFile: "" } });
 const rigBusy = ref(false);
 const rigNote = ref("");
 // Other installs on your network, paired through their doors. Rust pairs,
@@ -723,6 +727,27 @@ async function saveRig() {
     rig.value = await invoke("save_rig", { plan: planOf(rigDraft.value) });
     rigDraft.value = draftOf(rig.value.plan);
     rigNote.value = "Saved.";
+  } catch (error) {
+    rigNote.value = String(error);
+  } finally {
+    rigBusy.value = false;
+  }
+}
+
+/**
+ * Saves the plan, then hands the split to the rig helper, signed, to start
+ * each model in a container of its own on its share or slice of the cards.
+ * Brad, 2026-11-25: "I can assign a model to a worker node, or logically
+ * split it's resource parts".
+ */
+async function sendSplit() {
+  if (rigBusy.value) return;
+  rigBusy.value = true;
+  rigNote.value = "";
+  try {
+    rig.value = await invoke("save_rig", { plan: planOf(rigDraft.value) });
+    rigDraft.value = draftOf(rig.value.plan);
+    rigNote.value = await invoke("send_split");
   } catch (error) {
     rigNote.value = String(error);
   } finally {
@@ -3295,8 +3320,27 @@ onBeforeUnmount(() => {
                 <div class="rig-fields">
                   <label>Name <input v-model="card.name" type="text" maxlength="40" :disabled="rigBusy" /></label>
                   <label>Memory, GB <input v-model.number="card.memoryGb" type="number" min="1" max="1024" step="1" :disabled="rigBusy" /></label>
+                  <label>
+                    Split
+                    <select :value="card.mode" :disabled="rigBusy" @change="rigDraft = withMode(rigDraft, place, $event.target.value)">
+                      <option value="shares">In shares (MPS)</option>
+                      <option value="slices">In slices (MIG)</option>
+                    </select>
+                  </label>
+                  <label v-if="card.mode === 'slices'">
+                    Slices
+                    <select :value="card.slices" :disabled="rigBusy" @change="rigDraft = withSlices(rigDraft, place, $event.target.value)">
+                      <option v-for="count in SLICE_COUNTS" :key="count" :value="count">{{ count }}</option>
+                    </select>
+                  </label>
                   <p class="quiet small" :role="pieOf(rigDraft, place).over ? 'alert' : null">
-                    {{ pieOf(rigDraft, place).over ? "Shared past 100 percent." : `${pieOf(rigDraft, place).free} percent free` }}
+                    {{
+                      pieOf(rigDraft, place).over
+                        ? "Shared past 100 percent."
+                        : card.mode === "slices"
+                          ? `${slicesFree(rigDraft, place)} of ${card.slices} slices free`
+                          : `${pieOf(rigDraft, place).free} percent free`
+                    }}
                   </p>
                   <ul class="rig-slices small">
                     <li v-for="slice in pieOf(rigDraft, place).slices" :key="slice.name"><span class="rig-swatch" :style="`background: ${slice.color};`"></span>{{ slice.name }}, {{ slice.percent }}%</li>
@@ -3317,6 +3361,8 @@ onBeforeUnmount(() => {
                   <label>Address <input v-model="model.address" type="text" placeholder="192.168.1.20:8091" spellcheck="false" :disabled="rigBusy" /></label>
                   <label>Model id on the server <input v-model="model.model" type="text" placeholder="phi-4" spellcheck="false" :disabled="rigBusy" /></label>
                   <label>Key file, if the server asks for one <input v-model="model.keyFile" type="text" placeholder="~/keys/rig.key" spellcheck="false" :disabled="rigBusy" /></label>
+                  <label>File on the rig, to start it there <input v-model="model.file" type="text" placeholder="phi-4-q4.gguf" spellcheck="false" :disabled="rigBusy" /></label>
+                  <p v-if="model.id && model.keyFile.trim()" class="quiet small">On the rig, the same key goes in the helper's keys folder as {{ model.id }}.key.</p>
                   <label>Needs, GB <input v-model="model.needsGb" type="number" min="0" step="1" :disabled="rigBusy" /></label>
                   <label v-for="(card, place) in rigDraft.cards" :key="place" class="rig-share">
                     Share of {{ card.name || `card ${place + 1}` }}: {{ model.percents[place] }}%
@@ -3325,7 +3371,7 @@ onBeforeUnmount(() => {
                       type="range"
                       min="0"
                       :max="roomFor(rigDraft, index, place)"
-                      :step="SHARE_STEP"
+                      :step="stepFor(rigDraft, place)"
                       :disabled="rigBusy"
                     />
                   </label>
@@ -3337,6 +3383,19 @@ onBeforeUnmount(() => {
             <div class="settings-actions">
               <button type="button" :disabled="rigBusy || !rigDraft.cards.length || rigDraft.models.length >= MODELS_MOST" @click="rigDraft = withModel(rigDraft)">Add a model</button>
               <button class="primary" type="button" :disabled="rigBusy" @click="saveRig">Save</button>
+            </div>
+            <h3 class="gap-above">Rig helper</h3>
+            <p class="quiet">
+              The rig helper runs on the rig, and starts each model in a container of its own on its share or slice of the
+              cards. Start it there with the same key file you give here. A split is always signed, and the helper's answer
+              is shown only once it proves it came from the helper.
+            </p>
+            <div class="rig-fields">
+              <label>Address <input v-model="rigDraft.helper.address" type="text" placeholder="192.168.1.20:8090" spellcheck="false" :disabled="rigBusy" /></label>
+              <label>Key file <input v-model="rigDraft.helper.keyFile" type="text" placeholder="~/keys/rig-helper.key" spellcheck="false" :disabled="rigBusy" /></label>
+            </div>
+            <div v-if="lanGate && rigDraft.helper.address.trim()" class="settings-actions">
+              <button type="button" :disabled="rigBusy" @click="sendSplit">Send the split</button>
             </div>
             <p v-if="rigNote" class="small" role="alert">{{ rigNote }}</p>
           </div>
