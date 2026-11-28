@@ -589,14 +589,21 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
     }
 
-    // Spelled with a Mac's and Linux's paths, which are not whole paths on Windows.
-    #[cfg(unix)]
     #[test]
     fn a_pasted_key_is_not_a_path() {
         let error = checked_path("BSAabcdefghijklmnopqrstuvwxyz123").unwrap_err();
         assert!(!error.contains("BSAabc"));
         assert!(checked_path("").is_err());
+        // A whole path is taken. On Windows it starts with a drive, and one
+        // with none is refused: Windows would read it from wherever the app
+        // was started.
+        #[cfg(not(windows))]
         assert!(checked_path("/Users/me/.config/brave/key").is_ok());
+        #[cfg(windows)]
+        {
+            assert!(checked_path(r"C:\Users\me\.config\brave\key").is_ok());
+            assert!(checked_path("/Users/me/.config/brave/key").is_err());
+        }
     }
 
     #[test]

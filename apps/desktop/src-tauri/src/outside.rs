@@ -1543,6 +1543,17 @@ mod tests {
         folder
     }
 
+    /// The made-up key paths in `text`, as this system writes a whole path.
+    /// They are spelled `/keys/...`, which is whole on a Mac and Linux. On
+    /// Windows a whole path starts with a drive.
+    fn on_this_system(text: &str) -> String {
+        if cfg!(windows) {
+            text.replace("/keys/", "C:/keys/")
+        } else {
+            text.to_string()
+        }
+    }
+
     /// A key file holding `text`, kept to this account.
     fn key_file(place: &Path, text: &str) -> PathBuf {
         let path = place.join("xai-key");
@@ -1669,8 +1680,6 @@ mod tests {
         fs::remove_dir_all(&place).unwrap();
     }
 
-    // Spelled with a Mac's and Linux's paths, which are not whole paths on Windows.
-    #[cfg(unix)]
     #[test]
     fn a_key_pasted_where_the_path_goes_is_refused_and_not_kept() {
         let place = folder("pasted");
@@ -1706,9 +1715,10 @@ mod tests {
         );
         assert!(outside.statuses().iter().all(|status| !status.added));
         // A whole path, or one from the home folder, is taken.
+        let whole = on_this_system("/keys/xai-key");
         assert_eq!(
-            checked_path(XAI, " /Users/me/.config/xai-key ").unwrap(),
-            PathBuf::from("/Users/me/.config/xai-key")
+            checked_path(XAI, &format!(" {whole} ")).unwrap(),
+            PathBuf::from(&whole)
         );
         if let Some(home) = home() {
             assert_eq!(
@@ -3387,8 +3397,6 @@ mod tests {
         fs::remove_dir_all(&place).unwrap();
     }
 
-    // Spelled with a Mac's and Linux's paths, which are not whole paths on Windows.
-    #[cfg(unix)]
     #[test]
     fn a_kept_file_is_read_with_care() {
         let place = folder("kept");
@@ -3404,14 +3412,14 @@ mod tests {
         // A file kept before GPT came along still reads.
         fs::write(
             &file,
-            r#"{"xai":{"keyPath":"/keys/xai","models":[{"id":"grok-4.7"}]}}"#,
+            on_this_system(r#"{"xai":{"keyPath":"/keys/xai","models":[{"id":"grok-4.7"}]}}"#),
         )
         .unwrap();
         let kept = Outside::new(file.clone()).lock().clone();
         assert_eq!(
             kept.xai,
             Kept {
-                key_path: Some(PathBuf::from("/keys/xai")),
+                key_path: Some(PathBuf::from(on_this_system("/keys/xai"))),
                 models: found("grok-4.7")
             }
         );
@@ -3421,10 +3429,10 @@ mod tests {
         // Only each engine's own models, each once, are kept.
         fs::write(
             &file,
-            r#"{"xai":{"keyPath":"relative/key","models":[{"id":"grok-4.7","context":1},{"id":"grok-4.7"},{"id":"../x"},{"id":"phi-4"},{"id":"gpt-5"}]},
+            on_this_system(r#"{"xai":{"keyPath":"relative/key","models":[{"id":"grok-4.7","context":1},{"id":"grok-4.7"},{"id":"../x"},{"id":"phi-4"},{"id":"gpt-5"}]},
                "openai":{"keyPath":"/keys/openai","models":[{"id":"gpt-5"},{"id":"grok-4.7"},{"id":"gpt-image-1"},{"id":"gpt-5"}]},
                "anthropic":{"keyPath":"/keys/anthropic","models":[{"id":"claude-opus-5-5","context":1000000},{"id":"gpt-5"},{"id":"claude-opus-5-5"},{"id":"claude-<b>"}]},
-               "google":{"keyPath":"/keys/google","models":[{"id":"gemini-3.5-flash","context":1048576},{"id":"gpt-5"},{"id":"gemini-3.5-flash"},{"id":"gemini-<b>"},{"id":"gemini-2.5-flash-image"}]}}"#,
+               "google":{"keyPath":"/keys/google","models":[{"id":"gemini-3.5-flash","context":1048576},{"id":"gpt-5"},{"id":"gemini-3.5-flash"},{"id":"gemini-<b>"},{"id":"gemini-2.5-flash-image"}]}}"#),
         )
         .unwrap();
         let kept = Outside::new(file.clone()).lock().clone();
@@ -3441,14 +3449,14 @@ mod tests {
         assert_eq!(
             kept.openai,
             Kept {
-                key_path: Some(PathBuf::from("/keys/openai")),
+                key_path: Some(PathBuf::from(on_this_system("/keys/openai"))),
                 models: found("gpt-5")
             }
         );
         assert_eq!(
             kept.anthropic,
             Kept {
-                key_path: Some(PathBuf::from("/keys/anthropic")),
+                key_path: Some(PathBuf::from(on_this_system("/keys/anthropic"))),
                 models: vec![Found {
                     id: "claude-opus-5-5".into(),
                     context: 1_000_000
@@ -3458,7 +3466,7 @@ mod tests {
         assert_eq!(
             kept.google,
             Kept {
-                key_path: Some(PathBuf::from("/keys/google")),
+                key_path: Some(PathBuf::from(on_this_system("/keys/google"))),
                 models: vec![Found {
                     id: "gemini-3.5-flash".into(),
                     context: 1_048_576
