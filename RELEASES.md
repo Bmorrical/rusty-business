@@ -14,7 +14,20 @@ alone. A release that is out is never changed, so their notes are here.
 
 No version went out as 0.1.0, 0.4.0, or 0.8.2.
 
+## 0.8.6
+
+**New**
+
+- **An engine for Windows.** The Windows installer now carries its model engine, llama.cpp's `llama-server`, so there is nothing else to install. It uses a graphics card through Vulkan where the computer has one that can, and the processor alone where it has none, and it runs on older processors too. The three Microsoft C++ libraries it needs come with it.
+- **Install the engine in one click.** A copy on Windows that carries no engine, such as one run from source, offers Install the engine at the foot of the side and on the Installers page under Engine. With the WAN gate on, one click downloads the same pinned file from llama.cpp's releases on GitHub, checks it, and unpacks it for the app to start. Uninstall moves it to the Recycle Bin.
+
+**Fixed**
+
+- **Folder paths on Windows.** A project's folder tools now show a path with forward slashes on Windows too, so a model can hand it back as it was shown.
+
 ## 0.8.5
+
+Released 2026-11-25.
 
 **Fixed**
 
