@@ -156,10 +156,23 @@ export function forMakers(report, picked) {
  * The stand-in carries this function into the page, so it uses nothing else.
  */
 export function makersStatus(report, picked, pictureOffers = []) {
+  // Where each maker is based, as `COUNTRIES` in engine.rs has it. It is
+  // kept in here, since the page's stand-in carries this function's text.
+  const countries = {
+    Microsoft: 'United States',
+    OpenAI: 'United States',
+    NVIDIA: 'United States',
+    Google: 'United States',
+    Meta: 'United States',
+    Alibaba: 'China',
+    'Z.ai': 'China',
+    'Mistral AI': 'France',
+  };
   const offers = [...report.offers, ...pictureOffers];
   const names = [...new Set(offers.map((offer) => offer.maker))];
   return names.map((name) => ({
     name,
+    country: countries[name] ?? '',
     picked: picked.includes(name),
     models: offers
       .filter((offer) => offer.maker === name)
@@ -411,7 +424,9 @@ async function takePicture(send, address, scene, engine, sessions) {
   const { report, start, saved } = engineFor(scene, engine, sessions);
   await send('Page.addScriptToEvaluateOnNewDocument', { source: standIn(report, saved, start) }, tab);
   await send('Page.navigate', { url: address }, tab);
-  await until(send, tab, `document.querySelector('.engine .dot') !== null`, 'the engine line');
+  // A dot under the chats says the engine answered; one in the engine's own
+  // line says it did not.
+  await until(send, tab, `document.querySelector('.status-row .dot, .engine .dot') !== null`, 'the engine line');
   if (scene.engine !== 'on') {
     // With no engine answering, the page asks for one to be started. The
     // picture is of the page once it has its answer, not of the wait.
@@ -446,9 +461,10 @@ async function takePicture(send, address, scene, engine, sessions) {
       await inPage(send, tab, `[...document.querySelectorAll('.settings-tabs button')].find((button) => button.textContent.trim() === ${name}).click()`);
     }
     await until(send, tab, `document.querySelectorAll('.makers > li, .offers > li').length > 0`, 'the models');
-    // Scrolled to the first maker, or the first model that reads pictures,
-    // the picture holds the whole list.
-    await inPage(send, tab, `document.querySelector('.makers > li, .offers > li').scrollIntoView({ block: 'start' })`);
+    // Scrolled to the filter by where each maker is based, or else the first
+    // maker, or the first model that reads pictures, the picture holds the
+    // whole list.
+    await inPage(send, tab, `document.querySelector('.makers-pick.countries, .makers > li, .offers > li').scrollIntoView({ block: 'start' })`);
   }
 
   // Wait for the fonts, then for two frames, so the picture is of a settled page.

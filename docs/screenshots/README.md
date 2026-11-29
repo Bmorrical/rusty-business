@@ -48,25 +48,29 @@ button to try again.
 
 ## The first run
 
-[![The first run in the dark theme, with none of the app's models on this computer: Microsoft ticked under Show models from, and OpenAI, NVIDIA, Google, and Meta not, a Turn on the gate button, Microsoft's Phi-4 at 8.3 GB with a Download button that waits for the outbound gate, and a line saying more models, and the outside engines, are on the Installers page](first-run.png)](first-run.png?raw=true)
+[![The first run in the dark theme, with none of the app's models on this computer: a filter by where the maker is based, set to Everywhere, with United States, Not the United States, China, and France beside it, the eight makers under Show models from, each with its country, Microsoft ticked and the rest not, a Turn on the WAN gate button, and Microsoft's Phi-4 at 8.3 GB with a Download button that waits for the outbound gate](first-run.png)](first-run.png?raw=true)
 
-What the app shows when none of its models is on this computer. Microsoft
-is ticked to begin with; ticking another maker adds its models below, each
+What the app shows when none of its models is on this computer. Each maker
+shows where it is based, and a filter above them shows every maker, only
+those in the United States, only those outside it, or one country; the
+filter changes what shows, never what is ticked. Microsoft is ticked to
+begin with; ticking another maker adds its models below, each
 with its maker, license, and download size, and the smallest marked as the
 quickest to start. Microsoft cannot be unticked while it is the only maker
 ticked. Nothing downloads until the outbound gate is on and Download is
-pressed. More models, and the outside engines, are a click away on the
-Installers page.
+pressed. More models, and the outside engines, are a click away under Installers in
+Settings.
 
-## The Installers page
+## Every maker's models
 
-[![The Installers page in the dark theme, on its Chat tab, with the five model makers: Microsoft's Phi-4, OpenAI's gpt-oss 20B, and NVIDIA's Nemotron 3.5 Lightning on this computer, Microsoft's Phi-3.5 Vision marked Reads pictures, Google's Gemma 4 26B and Meta's Llama 3.1 8B marked Not added, each with its license, its download size, and an Install button that waits for the outbound gate](installers.png)](installers.png?raw=true)
+[![Settings, Models, in the dark theme: the filter by where the maker is based, set to Everywhere, with United States, Not the United States, China, and France beside it, then each maker with its country, Microsoft's Phi-4, OpenAI's gpt-oss 20B, and NVIDIA's Nemotron 3.5 Lightning on this computer, each with its switch on and an Uninstall button, Microsoft's Phi-3.5 Vision marked Reads pictures, and Google, in the United States, with an Add button](installers.png)](installers.png?raw=true)
 
-The Installers page, opened from the foot of the window above Settings,
-groups the models by type in tabs: Chat, Pictures, Picture check, and
-Outside engines. Its Chat tab lists every model on the app's list, from every
-maker, with its license and download size, and marks the one that reads
-pictures, so it shows on both the Chat and Pictures tabs. Install downloads one, once the outbound gate is on, then
+Settings lists under Models every model on the app's list, from every
+maker, with where the maker is based, its license, and its download size,
+and marks the one that reads pictures, so it shows under Pictures too. The
+filter at the top shows every maker, only those in the United States, only
+those outside it, or one country. Installers, a group of tabs in Settings,
+holds Pictures, Picture check, and Outside engines. Install downloads one, once the outbound gate is on, then
 adds its maker so the model shows at the top of the window. Here the gate is
 off, so Install waits. A model already on this computer whose maker is not
 added has a Show button instead. Grok, GPT, Claude, and Gemini are added on the
@@ -74,9 +78,9 @@ Outside engines tab, each on its own card.
 
 ## Models that read pictures
 
-[![The Installers page in the light theme, on its Pictures tab, beside the Chat, Picture check, and Outside engines tabs: Microsoft's Phi-3.5 Vision at 2.3 GB with an Install button that waits for the outbound gate, and Phi-4-multimodal and Molmo-7B-O listed as coming in a later build, with no button](pictures.png)](pictures.png?raw=true)
+[![Settings in the light theme, on Pictures under Installers: Microsoft's Phi-3.5 Vision at 2.3 GB with an Install button that waits for the outbound gate, and Phi-4-multimodal and Molmo-7B-O listed as coming in a later build, with no button](pictures.png)](pictures.png?raw=true)
 
-The Pictures tab lists the models that read a picture attached or pasted in
+Pictures, under Installers in Settings, lists the models that read a picture attached or pasted in
 the chat. Phi-3.5 Vision installs in one click, once the outbound gate is on,
 and runs on this computer through mlx-vlm. Phi-4-multimodal and Molmo-7B-O
 are listed as coming in a later build, with nothing to download yet. For now
@@ -84,16 +88,15 @@ these models need a Mac, and a picture never goes to an outside engine.
 
 ## Settings: the models, and their makers
 
-[![Settings, Models, in the light theme, with the five model makers: Microsoft's Phi-4, OpenAI's gpt-oss 20B, and NVIDIA's Nemotron 3.5 Lightning on this computer, each with its switch on and an Uninstall button, Microsoft's Phi-3.5 Vision at 2.3 GB, and Google and Meta not picked, each with an Add button and its model's license and download size](settings.png)](settings.png?raw=true)
+[![Settings, Models, in the light theme: the filter by where the maker is based, set to Everywhere, then Microsoft, OpenAI, and NVIDIA, each marked United States, with Phi-4, gpt-oss 20B, and Nemotron 3.5 Lightning on this computer, each with its switch on and an Uninstall button, and Microsoft's Phi-3.5 Vision at 2.3 GB](settings.png)](settings.png?raw=true)
 
 Settings, opened from the foot of the window, lists under Models every maker
-on the app's list with its models. Add and Remove pick a maker with one click. Here the
+on the app's list, with where it is based, and its models. Add and Remove pick a maker with one click. Here the
 makers picked are the three whose models are on this computer, as the app
 picks them before you do. Removing one hides its models and deletes nothing,
 and saved chats still name them. Each model on this computer has a switch:
 switched off, it is left out of questions, grading, and comparisons, and its
-files stay. Uninstall asks first, then moves the model to the Trash. To
-download a model, Settings points to the Installers page.
+files stay. Uninstall asks first, then moves the model to the Trash.
 
 ## How these were made
 
@@ -145,7 +148,7 @@ nowhere else.
 | `new-chat.png`   | A new chat, before the first question                          |
 | `engine-off.png` | The app with no engine answering                               |
 | `first-run.png`  | The first run, with none of the app's models on this computer  |
-| `installers.png` | The Installers page, with every maker's models                 |
-| `pictures.png`   | The Installers page's Pictures tab, with the models that read pictures |
+| `installers.png` | Settings, Models, in the dark theme, with every maker's models and where each is based |
+| `pictures.png`   | Pictures, under Installers in Settings, with the models that read pictures |
 | `settings.png`   | Settings, Models, with a switch and Uninstall for each model   |
 | `chats.json`     | What the pictures are made from: the engine's report, the models offered, and five recorded chats |

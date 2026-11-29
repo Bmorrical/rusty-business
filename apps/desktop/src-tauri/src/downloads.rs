@@ -1296,21 +1296,25 @@ mod tests {
 
     // -- The list ------------------------------------------------------------
 
+    /// The chat models the app can download, in the list's order.
+    const CHAT: [&str; 9] = [
+        "Phi-4",
+        "gpt-oss 20B",
+        "Nemotron 3.5 Lightning",
+        "Gemma 4 26B",
+        "Gemma 4 31B",
+        "Llama 3.1 8B",
+        "Qwen3.8 27B",
+        "GLM-4.7 Flash",
+        "Ministral 3 14B",
+    ];
+
     #[test]
     fn every_model_on_the_list_is_pinned_and_nothing_else_is() {
         let read: Vec<Pinned> =
             serde_json::from_str(include_str!("../pinned-models.json")).unwrap();
         assert_eq!(read.len(), PINNED.len());
-        assert_eq!(
-            names_of(&offers_from(&PINNED)),
-            [
-                "Phi-4",
-                "gpt-oss 20B",
-                "Nemotron 3.5 Lightning",
-                "Gemma 4 26B",
-                "Llama 3.1 8B"
-            ]
-        );
+        assert_eq!(names_of(&offers_from(&PINNED)), CHAT);
         let ids: BTreeSet<&str> = PINNED.iter().map(|pin| pin.id.as_str()).collect();
         assert_eq!(ids.len(), PINNED.len(), "each model is pinned once");
         for pin in PINNED.iter() {
@@ -1364,7 +1368,14 @@ mod tests {
                     17_792_581_692
                 ),
                 ("mlx-community/gemma-4-26b-a4b-it-4bit", 15_373_586_252),
+                ("mlx-community/gemma-4-31b-it-4bit", 18_444_419_448),
                 ("mlx-community/Llama-3.1-8B-Instruct-4bit", 4_534_808_112),
+                ("mlx-community/Qwen3.8-27B-4bit", 16_074_308_726),
+                ("mlx-community/GLM-4.7-Flash-4bit", 16_872_847_972),
+                (
+                    "mlx-community/Ministral-3-14B-Instruct-2512-4bit",
+                    8_458_564_653
+                ),
             ]
         );
         let offered: Vec<u64> = offers_from(&PINNED)
@@ -1378,7 +1389,11 @@ mod tests {
                 12_104_215_835,
                 17_792_581_692,
                 15_373_586_252,
-                4_534_808_112
+                18_444_419_448,
+                4_534_808_112,
+                16_074_308_726,
+                16_872_847_972,
+                8_458_564_653
             ]
         );
         let licenses: Vec<String> = offers_from(&PINNED)
@@ -1392,7 +1407,11 @@ mod tests {
                 "Apache 2.0",
                 "OpenMDW 1.1",
                 "Apache 2.0",
-                "Llama 3.1 Community License"
+                "Apache 2.0",
+                "Llama 3.1 Community License",
+                "Apache 2.0",
+                "MIT",
+                "Apache 2.0"
             ]
         );
     }
@@ -1450,15 +1469,7 @@ mod tests {
 
     // Brad, 2026-11-19: "add an engine to linux and windows distro's", with
     // its models "Maker first, then ggml-org (Recommended)". On Windows and
-    // Linux, the same five models come as GGUF files for `llama-server`.
-
-    const FIVE: [&str; 5] = [
-        "Phi-4",
-        "gpt-oss 20B",
-        "Nemotron 3.5 Lightning",
-        "Gemma 4 26B",
-        "Llama 3.1 8B",
-    ];
+    // Linux, the same chat models come as GGUF files for `llama-server`.
 
     #[test]
     fn every_gguf_model_is_pinned_from_the_maker_first_then_ggml_org() {
@@ -1468,8 +1479,8 @@ mod tests {
         assert_eq!(read.len(), GGUF_PINNED.len());
         assert_eq!(
             names_of(&offers_from(&GGUF_PINNED)),
-            FIVE,
-            "the same five models as on a Mac"
+            CHAT,
+            "the same chat models as on a Mac"
         );
         let owners: Vec<&str> = GGUF_PINNED
             .iter()
@@ -1477,7 +1488,17 @@ mod tests {
             .collect();
         assert_eq!(
             owners,
-            ["microsoft", "ggml-org", "ggml-org", "google", "ggml-org"]
+            [
+                "microsoft",
+                "ggml-org",
+                "ggml-org",
+                "google",
+                "google",
+                "ggml-org",
+                "ggml-org",
+                "ggml-org",
+                "mistralai"
+            ]
         );
         let makers = [
             ("Microsoft", "microsoft"),
@@ -1485,6 +1506,9 @@ mod tests {
             ("NVIDIA", "nvidia"),
             ("Google", "google"),
             ("Meta", "meta-llama"),
+            ("Alibaba", "Qwen"),
+            ("Z.ai", "zai-org"),
+            ("Mistral AI", "mistralai"),
         ];
         for pin in GGUF_PINNED.iter() {
             assert!(usable(pin), "{} is not usable as pinned", pin.id);
@@ -1548,7 +1572,11 @@ mod tests {
                 12_109_566_624,
                 18_898_091_584,
                 14_439_363_584,
-                6_036_116_480
+                17_651_001_568,
+                6_036_116_480,
+                19_403_684_480,
+                18_244_193_920,
+                8_239_593_024
             ]
         );
         let licenses: Vec<String> = offers_from(&GGUF_PINNED)
@@ -1562,20 +1590,39 @@ mod tests {
                 "Apache 2.0",
                 "OpenMDW 1.1",
                 "Apache 2.0",
-                "Llama 3.1 Community License"
+                "Apache 2.0",
+                "Llama 3.1 Community License",
+                "Apache 2.0",
+                "MIT",
+                "Apache 2.0"
             ]
         );
     }
 
+    // Brad, 2026-11-28, of how big the newer models may be: "Fits this
+    // computer (Recommended)". Every download stays under 20 GB, as the
+    // biggest already on the list did.
     #[test]
-    fn every_system_is_offered_the_five_models() {
+    fn every_download_fits_in_twenty_gigabytes() {
+        for pin in PINNED.iter().chain(GGUF_PINNED.iter()) {
+            assert!(
+                pin.bytes() <= 20_000_000_000,
+                "{} is {} bytes",
+                pin.id,
+                pin.bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn every_system_is_offered_the_same_chat_models() {
         // Windows and Linux were offered nothing before llama-server.
-        assert_eq!(names_of(&offers()), FIVE);
+        assert_eq!(names_of(&offers()), CHAT);
         let gguf: Vec<&str> = pins_for(Layout::Gguf)
             .iter()
             .map(|pin| pin.id.as_str())
             .collect();
-        assert_eq!(gguf.len(), 5);
+        assert_eq!(gguf.len(), CHAT.len());
         assert!(
             gguf.iter().all(|id| id.to_lowercase().contains("gguf")),
             "Windows and Linux get the GGUF list: {gguf:?}"

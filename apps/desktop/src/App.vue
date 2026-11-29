@@ -14,6 +14,7 @@ import {
   canGrade,
   canRemove,
   chatModels,
+  countryChoices,
   checkedLine,
   chipDetail,
   dayLabel,
@@ -84,6 +85,8 @@ import {
   updateDetail,
   updateLine,
   withMaker,
+  makersIn,
+  offersIn,
   withPick,
   webPrompt,
   WEB_TOOL,
@@ -235,6 +238,9 @@ const rulesBusy = ref(false);
 const rulesNote = ref("");
 let courierTimer = 0;
 const makers = ref([]);
+// Which makers show, by where they are based: "all", "us", "not-us", or one
+// country. It is the same filter in Settings and on the first run.
+const countryShown = ref("all");
 const makersBusy = ref(false);
 const makersNote = ref("");
 // "I should be able to deactivate and uninstall a model." The ids Rust keeps
@@ -461,6 +467,10 @@ const displayMakers = computed(() => {
     }),
   }));
 });
+const countries = computed(() => countryChoices(makers.value));
+const shownMakers = computed(() => makersIn(displayMakers.value, countryShown.value));
+const pickMakers = computed(() => makersIn(makers.value, countryShown.value));
+const shownOffers = computed(() => offersIn(offers.value, makers.value, countryShown.value));
 // The models that read pictures, with their maker, for the Pictures tab. They
 // show under Chat too, since they answer words as well.
 const pictureEntries = computed(() =>
@@ -3464,10 +3474,20 @@ onBeforeUnmount(() => {
               <span>Turn on the {{ installGateName }} to install a model.</span>
               <button type="button" :disabled="installGateBusy" @click="turnOnInstallGate">Turn on the {{ installGateName }}</button>
             </p>
+            <fieldset v-if="countries.length" class="makers-pick countries">
+              <legend class="quiet small">Where the maker is based</legend>
+              <label v-for="choice in countries" :key="choice.key" class="maker-check">
+                <input v-model="countryShown" type="radio" name="country-settings" :value="choice.key" />
+                {{ choice.label }}
+              </label>
+            </fieldset>
             <ul class="makers" aria-label="Model makers">
-              <li v-for="maker in displayMakers" :key="maker.name" class="maker">
+              <li v-for="maker in shownMakers" :key="maker.name" class="maker">
                 <div class="maker-head">
-                  <span class="maker-name">{{ maker.name }}</span>
+                  <span class="maker-name">
+                    {{ maker.name }}
+                    <span v-if="maker.country" class="tag small">{{ maker.country }}</span>
+                  </span>
                   <button
                     v-if="maker.picked"
                     type="button"
@@ -3566,6 +3586,7 @@ onBeforeUnmount(() => {
                 </ul>
               </li>
             </ul>
+            <p v-if="!shownMakers.length" class="quiet small">No maker on the list is based there.</p>
             <p v-if="pickedMakers(makers).length === 1" class="quiet small">One maker always stays picked.</p>
             <p v-if="makersNote" class="small" role="alert">{{ makersNote }}</p>
             <p v-if="modelNote" class="small" role="alert">{{ modelNote }}</p>
@@ -3744,9 +3765,16 @@ onBeforeUnmount(() => {
               llama-server at {{ engineAddress }} downloads the GGUF from Hugging Face when you press Download.
             </p>
             <p v-else class="quiet">Each one is a single download from Hugging Face. Nothing downloads until you press Download.</p>
+            <fieldset v-if="countries.length" class="makers-pick countries">
+              <legend class="quiet small">Where the maker is based</legend>
+              <label v-for="choice in countries" :key="choice.key" class="maker-check">
+                <input v-model="countryShown" type="radio" name="country-first-run" :value="choice.key" />
+                {{ choice.label }}
+              </label>
+            </fieldset>
             <fieldset class="makers-pick" :disabled="makersLocked">
               <legend class="quiet small">Show models from</legend>
-              <label v-for="maker in makers" :key="maker.name" class="maker-check">
+              <label v-for="maker in pickMakers" :key="maker.name" class="maker-check">
                 <input
                   type="checkbox"
                   :checked="maker.picked"
@@ -3754,6 +3782,7 @@ onBeforeUnmount(() => {
                   @change="setMaker(maker.name, $event.target.checked, $event.target)"
                 />
                 {{ maker.name }}
+                <span v-if="maker.country" class="quiet small">{{ maker.country }}</span>
               </label>
             </fieldset>
             <p v-if="makersNote" class="small" role="alert">{{ makersNote }}</p>
@@ -3762,7 +3791,7 @@ onBeforeUnmount(() => {
               <button class="primary" type="button" :disabled="installGateBusy" @click="turnOnInstallGate">Turn on the {{ installGateName }}</button>
             </p>
             <ul class="offers" aria-label="Models to download">
-              <li v-for="offer in offers" :key="offer.id" class="offer">
+              <li v-for="offer in shownOffers" :key="offer.id" class="offer">
                 <span class="offer-text">
                   <span class="offer-name">{{ offer.name }}</span>
                   <span class="quiet small">
@@ -3793,6 +3822,7 @@ onBeforeUnmount(() => {
                 </button>
               </li>
             </ul>
+            <p v-if="!shownOffers.length" class="quiet small">None of the makers picked is based there.</p>
             <p v-if="stoppedNote" class="quiet small">{{ stoppedNote }}</p>
             <p class="quiet small">
               More models are in
@@ -5291,6 +5321,10 @@ button.switch.model-switch {
 .makers-pick legend {
   float: left;
   margin-right: 0.25rem;
+}
+
+.makers-pick.countries {
+  margin-bottom: 0.5rem;
 }
 
 .maker-check {

@@ -29,8 +29,13 @@ Select the picture to open it full size. The rest of the set is in
   ends the answer under way and asks no more models. A reopened chat picks
   the models that answered its latest question.
 - **A short list of models:** Phi-4 (Microsoft), gpt-oss 20B (OpenAI),
-  Nemotron 3.5 Lightning (NVIDIA), Gemma 4 26B (Google), and Llama 3.1 8B
-  (Meta). The window shows the models of the makers picked. A model the
+  Nemotron 3.5 Lightning (NVIDIA), Gemma 4 26B and Gemma 4 31B (Google),
+  Llama 3.1 8B (Meta), Qwen3.8 27B (Alibaba), GLM-4.7 Flash (Z.ai), and
+  Ministral 3 14B (Mistral AI), each download 20 GB or less. Each maker
+  shows where it is based, and a filter shows every maker, only those in the
+  United States, only those outside it, or one country. Nothing downloads
+  until its button is pressed. The window shows the models of the makers
+  picked. A model the
   engine holds that is not on the list is never shown and never accepted.
 - **Model makers**, picked on a first run, Microsoft to begin with, and in
   Settings, which adds or removes one with one click. One maker always stays

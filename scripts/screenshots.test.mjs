@@ -425,7 +425,7 @@ test('on a first run, the app offers its models with their sizes, and the quicke
   assert.deepEqual(firstRunOffers(engineOff(engine)), [], 'nor with models on the disk and the engine off');
   assert.deepEqual(
     engine.offers.map((offer) => formatSize(offer.bytes)),
-    ['8.3 GB', '12.1 GB', '17.8 GB', '15.4 GB', '4.5 GB'],
+    ['8.3 GB', '12.1 GB', '17.8 GB', '15.4 GB', '18.4 GB', '4.5 GB', '16.1 GB', '16.9 GB', '8.5 GB'],
   );
   assert.equal(quickest(engine.offers), 'mlx-community/Llama-3.1-8B-Instruct-4bit');
 
@@ -495,7 +495,7 @@ test('while a model downloads, the page shows it, stops it on Cancel, and starts
   const cancel = page.match(/\nasync function cancelDownload\(\) \{\n([\s\S]*?)\n\}\n/)?.[1] ?? '';
   assert.match(cancel, /await invoke\("stop_download"\)/, 'Cancel asks Rust to stop the download');
 
-  const row = page.match(/<li v-for="offer in offers"[\s\S]*?<\/li>/)?.[0] ?? '';
+  const row = page.match(/<li v-for="offer in shownOffers"[\s\S]*?<\/li>/)?.[0] ?? '';
   assert.match(row, /\{\{\s*offer\.id === quick \? " · quickest to start" : ""\s*\}\}/, 'the quickest to start is pointed to');
   assert.match(row, /by \{\{ offer\.maker \}\} · \{\{ offer\.license \}\} · .*\{\{ formatSize\(offer\.bytes\) \}\}/, 'each offer gives its maker, its license, and its size');
   assert.match(row, /<progress\s+:value="progress\?\.total \? downloaded\(progress\) : undefined"/, 'a download shows how far it has come');
@@ -682,14 +682,23 @@ test('the stand-in picks the makers as the app does before the person picks', ()
   assert.deepEqual([google.models, google.onDisk], [[], []]);
   assert.deepEqual(google.setAside, engine.models, 'a saved chat still names the model that wrote it');
   assert.deepEqual(Object.keys(google), Object.keys(engine), 'the report keeps its fields, in order');
-  assert.deepEqual(google.offers.map((offer) => offer.name), ['Gemma 4 26B']);
+  assert.deepEqual(google.offers.map((offer) => offer.name), ['Gemma 4 26B', 'Gemma 4 31B']);
   assert.equal(google.hidden, engine.hidden);
 
   // Settings lists every maker with its models, as makers.rs reports them.
   const status = makersStatus(engine, ['Microsoft', 'Meta']);
   assert.deepEqual(
-    status.map((maker) => [maker.name, maker.picked]),
-    [['Microsoft', true], ['OpenAI', false], ['NVIDIA', false], ['Google', false], ['Meta', true]],
+    status.map((maker) => [maker.name, maker.country, maker.picked]),
+    [
+      ['Microsoft', 'United States', true],
+      ['OpenAI', 'United States', false],
+      ['NVIDIA', 'United States', false],
+      ['Google', 'United States', false],
+      ['Meta', 'United States', true],
+      ['Alibaba', 'China', false],
+      ['Z.ai', 'China', false],
+      ['Mistral AI', 'France', false],
+    ],
   );
   assert.deepEqual(Object.keys(status[0]), fieldsOf(MAKERS, 'Maker'));
   assert.deepEqual(Object.keys(status[0].models[0]), fieldsOf(MAKERS, 'Listed'));
@@ -699,8 +708,11 @@ test('the stand-in picks the makers as the app does before the person picks', ()
       [['Phi-4', 'MIT', true]],
       [['gpt-oss 20B', 'Apache 2.0', true]],
       [['Nemotron 3.5 Lightning', 'OpenMDW 1.1', true]],
-      [['Gemma 4 26B', 'Apache 2.0', false]],
+      [['Gemma 4 26B', 'Apache 2.0', false], ['Gemma 4 31B', 'Apache 2.0', false]],
       [['Llama 3.1 8B', 'Llama 3.1 Community License', false]],
+      [['Qwen3.8 27B', 'Apache 2.0', false]],
+      [['GLM-4.7 Flash', 'MIT', false]],
+      [['Ministral 3 14B', 'Apache 2.0', false]],
     ],
   );
 });

@@ -830,6 +830,49 @@ export function canRemove(makers, name) {
   return picked.includes(name) && picked.length > 1;
 }
 
+// Brad, 2026-11-25: "put in the country of origin and it's filterable", so
+// the "user can easily see what is us and what is not". Then, 2026-11-28, the
+// filter is "US / not US + each (Recommended)". Rust says where each maker is
+// based (`engine.rs`); the page shows it beside the maker and filters by it.
+
+/** The country the United States filter keeps. */
+export const UNITED_STATES = "United States";
+
+/**
+ * The filters the makers' countries offer: every maker, the United States,
+ * everywhere else, and each other country once, in the list's order. A list
+ * with makers from one country only needs no filter, and gets none.
+ */
+export function countryChoices(makers) {
+  const countries = [...new Set((makers ?? []).map((maker) => maker.country).filter(Boolean))];
+  if (countries.length < 2) return [];
+  return [
+    { key: "all", label: "Everywhere" },
+    ...(countries.includes(UNITED_STATES) ? [{ key: "us", label: UNITED_STATES }, { key: "not-us", label: "Not the United States" }] : []),
+    ...countries.filter((country) => country !== UNITED_STATES).map((country) => ({ key: country, label: country })),
+  ];
+}
+
+/** Whether a maker passes the country filter `key` ("all" when unset). */
+export function inCountry(maker, key) {
+  const country = maker?.country ?? "";
+  if (!key || key === "all") return true;
+  if (key === "us") return country === UNITED_STATES;
+  if (key === "not-us") return country !== UNITED_STATES;
+  return country === key;
+}
+
+/** The makers that pass the country filter `key`, in the list's order. */
+export function makersIn(makers, key) {
+  return (makers ?? []).filter((maker) => inCountry(maker, key));
+}
+
+/** The offers whose maker passes the country filter `key`. */
+export function offersIn(offers, makers, key) {
+  const shown = new Set(makersIn(makers, key).map((maker) => maker.name));
+  return (offers ?? []).filter((offer) => !key || key === "all" || shown.has(offer.maker));
+}
+
 /** "MIT · on this computer", "Apache 2.0 · 15.4 GB", or why it cannot download. */
 export function listedLine(model) {
   if (model.onDisk && model.unseen) return `${model.license} · on this computer, not listed by the engine`;

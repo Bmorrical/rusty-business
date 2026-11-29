@@ -104,6 +104,7 @@ impl Makers {
             .into_iter()
             .map(|maker| Maker {
                 name: maker.to_string(),
+                country: engine::country_of(maker).unwrap_or_default().to_string(),
                 picked: picked.iter().any(|name| name == maker),
                 models: engine::models_by(maker)
                     .into_iter()
@@ -135,6 +136,8 @@ impl Makers {
 #[serde(rename_all = "camelCase")]
 pub struct Maker {
     pub name: String,
+    /// Where the maker is based, which the page shows and filters by.
+    pub country: String,
     pub picked: bool,
     pub models: Vec<Listed>,
 }
@@ -359,7 +362,24 @@ mod tests {
                 ("OpenAI", false),
                 ("NVIDIA", false),
                 ("Google", true),
-                ("Meta", false)
+                ("Meta", false),
+                ("Alibaba", false),
+                ("Z.ai", false),
+                ("Mistral AI", false)
+            ]
+        );
+        let countries: Vec<&str> = status.iter().map(|maker| maker.country.as_str()).collect();
+        assert_eq!(
+            countries,
+            [
+                "United States",
+                "United States",
+                "United States",
+                "United States",
+                "United States",
+                "China",
+                "China",
+                "France"
             ]
         );
         let microsoft = &status[0].models[0];
@@ -386,7 +406,7 @@ mod tests {
         assert!(google.ids.is_empty());
         assert_eq!(
             serde_json::to_value(&status[4]).unwrap(),
-            serde_json::json!({ "name": "Meta", "picked": false, "models": [{ "name": "Llama 3.1 8B", "license": "Llama 3.1 Community License", "onDisk": false, "ids": [], "offer": null, "pictures": false }] })
+            serde_json::json!({ "name": "Meta", "country": "United States", "picked": false, "models": [{ "name": "Llama 3.1 8B", "license": "Llama 3.1 Community License", "onDisk": false, "ids": [], "offer": null, "pictures": false }] })
         );
         fs::remove_dir_all(&place).unwrap();
     }

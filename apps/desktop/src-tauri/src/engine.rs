@@ -183,6 +183,14 @@ const CATALOG: &[CatalogEntry] = &[
         pictures: false,
     },
     CatalogEntry {
+        needle: "gemma-4-31b",
+        name: "Gemma 4 31B",
+        maker: "Google",
+        license: "Apache 2.0",
+        context: 262_144,
+        pictures: false,
+    },
+    CatalogEntry {
         needle: "llama-3.1-8b-instruct",
         name: "Llama 3.1 8B",
         maker: "Meta",
@@ -190,7 +198,54 @@ const CATALOG: &[CatalogEntry] = &[
         context: 131_072,
         pictures: false,
     },
+    CatalogEntry {
+        needle: "qwen3.8-27b",
+        name: "Qwen3.8 27B",
+        maker: "Alibaba",
+        license: "Apache 2.0",
+        context: 262_144,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "glm-4.7-flash",
+        name: "GLM-4.7 Flash",
+        maker: "Z.ai",
+        license: "MIT",
+        context: 202_752,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "ministral-3-14b-instruct",
+        name: "Ministral 3 14B",
+        maker: "Mistral AI",
+        license: "Apache 2.0",
+        context: 262_144,
+        pictures: false,
+    },
 ];
+
+/// Where each maker on the list is based, which the page shows beside it and
+/// lets the person filter by. Brad, 2026-11-25: "put in the country of origin
+/// and it's filterable", so the "user can easily see what is us and what is
+/// not".
+const COUNTRIES: &[(&str, &str)] = &[
+    ("Microsoft", "United States"),
+    ("OpenAI", "United States"),
+    ("NVIDIA", "United States"),
+    ("Google", "United States"),
+    ("Meta", "United States"),
+    ("Alibaba", "China"),
+    ("Z.ai", "China"),
+    ("Mistral AI", "France"),
+];
+
+/// Where a maker on the list is based, or nothing for a maker not on it.
+pub fn country_of(maker: &str) -> Option<&'static str> {
+    COUNTRIES
+        .iter()
+        .find(|(name, _)| *name == maker)
+        .map(|(_, country)| *country)
+}
 
 /// The makers on the list, in the list's order, each once.
 pub fn makers() -> Vec<&'static str> {
@@ -1324,13 +1379,18 @@ mod tests {
             "mlx-community/Llama-3.1-8B-Instruct-4bit",
             "mlx-community/Qwen3-30B-A3B-4bit",
             "mlx-community/gemma-4-26b-a4b-it-4bit",
+            "mlx-community/Mistral-Small-3.2-24B-Instruct-2506-4bit",
+            "mlx-community/Qwen3.8-27B-4bit",
         ]
         .iter()
         .map(|id| id.to_string())
         .collect();
         let models = allowed_models(&ids);
         let makers: Vec<&str> = models.iter().map(|model| model.maker.as_str()).collect();
-        assert_eq!(makers, ["Microsoft", "OpenAI", "NVIDIA", "Google", "Meta"]);
+        assert_eq!(
+            makers,
+            ["Microsoft", "OpenAI", "NVIDIA", "Google", "Meta", "Alibaba"]
+        );
         let names: Vec<&str> = models.iter().map(|model| model.name.as_str()).collect();
         assert_eq!(
             names,
@@ -1339,16 +1399,15 @@ mod tests {
                 "gpt-oss 20B",
                 "Nemotron 3.5 Lightning",
                 "Gemma 4 26B",
-                "Llama 3.1 8B"
+                "Llama 3.1 8B",
+                "Qwen3.8 27B"
             ]
         );
-        // Only the model named on the list: not an older Gemma, and no model
-        // from a maker that is not on it.
-        assert!(
-            models
-                .iter()
-                .all(|model| !model.id.contains("gemma-3") && !model.id.contains("Qwen"))
-        );
+        // Only the model named on the list: not an older Gemma or Qwen, and
+        // not another model of a maker on it.
+        assert!(models.iter().all(|model| !model.id.contains("gemma-3")
+            && !model.id.contains("Qwen3-30B")
+            && !model.id.contains("Mistral-Small")));
     }
 
     // Brad, 2026-11-17: "user can pick google, gemini, meta from the app if
@@ -1358,7 +1417,16 @@ mod tests {
     fn the_list_names_each_maker_once_with_each_models_license() {
         assert_eq!(
             makers(),
-            ["Microsoft", "OpenAI", "NVIDIA", "Google", "Meta"]
+            [
+                "Microsoft",
+                "OpenAI",
+                "NVIDIA",
+                "Google",
+                "Meta",
+                "Alibaba",
+                "Z.ai",
+                "Mistral AI"
+            ]
         );
         assert_eq!(
             models_by("Microsoft"),
@@ -1369,14 +1437,43 @@ mod tests {
             models_by("NVIDIA"),
             [("Nemotron 3.5 Lightning", "OpenMDW 1.1")]
         );
-        assert_eq!(models_by("Google"), [("Gemma 4 26B", "Apache 2.0")]);
+        assert_eq!(
+            models_by("Google"),
+            [("Gemma 4 26B", "Apache 2.0"), ("Gemma 4 31B", "Apache 2.0")]
+        );
         assert_eq!(
             models_by("Meta"),
             [("Llama 3.1 8B", "Llama 3.1 Community License")]
         );
+        assert_eq!(models_by("Alibaba"), [("Qwen3.8 27B", "Apache 2.0")]);
+        assert_eq!(models_by("Z.ai"), [("GLM-4.7 Flash", "MIT")]);
+        assert_eq!(models_by("Mistral AI"), [("Ministral 3 14B", "Apache 2.0")]);
         assert_eq!(models_by("Acme"), []);
         assert_eq!(license_of("Gemma 4 26B"), Some("Apache 2.0"));
         assert_eq!(license_of("Gemma 3 27B"), None);
+    }
+
+    // Brad, 2026-11-25: "8.5 brings it, who makes it (country of origin)",
+    // "put in the country of origin and it's filterable", and "user can
+    // easily see what is us and what is not". Then, 2026-11-28, the country
+    // is "Where it's based (Recommended)".
+    #[test]
+    fn every_maker_on_the_list_says_where_it_is_based() {
+        for maker in makers() {
+            assert!(
+                country_of(maker).is_some(),
+                "{maker} says where it is based"
+            );
+        }
+        let named: Vec<&str> = COUNTRIES.iter().map(|(maker, _)| *maker).collect();
+        assert_eq!(named, makers(), "each maker on the list once, and no other");
+        for maker in ["Microsoft", "OpenAI", "NVIDIA", "Google", "Meta"] {
+            assert_eq!(country_of(maker), Some("United States"), "{maker}");
+        }
+        assert_eq!(country_of("Alibaba"), Some("China"));
+        assert_eq!(country_of("Z.ai"), Some("China"));
+        assert_eq!(country_of("Mistral AI"), Some("France"));
+        assert_eq!(country_of("Acme"), None);
     }
 
     #[test]
@@ -1442,7 +1539,11 @@ mod tests {
                 "gpt-oss 20B",
                 "Nemotron 3.5 Lightning",
                 "Gemma 4 26B",
-                "Llama 3.1 8B"
+                "Gemma 4 31B",
+                "Llama 3.1 8B",
+                "Qwen3.8 27B",
+                "GLM-4.7 Flash",
+                "Ministral 3 14B"
             ]
         );
     }
