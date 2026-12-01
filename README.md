@@ -41,7 +41,7 @@ a private-network llama-server you configure. Turn on the LAN gate to use
 that server. With the WAN gate on, you can also ask Grok, GPT, Claude, and
 Gemini with your own keys.
 
-**Status:** version 0.8.5, and early. It runs on a Mac with Apple silicon:
+**Status:** version 0.8.6, and early. It runs on a Mac with Apple silicon:
 [download it](#run-the-chat-window-macos), or [build it from source](#on-a-mac)
 with one command. Windows has [an installer](#run-the-chat-window-windows), and Linux
 has [a .deb, an .rpm, and a .tar.gz](#run-the-chat-window-linux). The Mac and
@@ -62,15 +62,19 @@ Select a picture to open it full size.
 
 | A new chat | No engine answering |
 | ---------- | ------------------- |
-| [![A new chat in the light theme: 'Ask anything.' in the middle, Phi-4 picked among the models at the top, the engine line reading MLX on 127.0.0.1:8080, the stack line reading Stack on 127.0.0.1:4700, and the outbound gate off at the foot of the window](docs/screenshots/new-chat.png)](docs/screenshots/new-chat.png?raw=true) | [![The app in the light theme with no engine answering: a red dot, the three models already on this computer, the reason the app did not start the engine, the command that starts one by hand, a Try again button, a green dot for the stack, and the message box turned off](docs/screenshots/engine-off.png)](docs/screenshots/engine-off.png?raw=true) |
+| [![A new chat in the light theme: a greeting in the middle with four ideas to start from, Phi-4 picked among the models at the top, and at the foot of the side bar a green dot each for MLX and the stack, with the WAN gate, the LAN gate, and the courier breaker off](docs/screenshots/new-chat.png)](docs/screenshots/new-chat.png?raw=true) | [![The app in the light theme with no engine answering: a red dot, the three models already on this computer, the reason the app did not start the engine, the command that starts one by hand, a Try again button, a green dot for the stack, and the message box turned off](docs/screenshots/engine-off.png)](docs/screenshots/engine-off.png?raw=true) |
 
 | The first run: pick makers, then a model | The Installers page: any model in one click |
 | ---------------------------------------- | ------------------------------------------- |
-| [![The first run in the dark theme, with none of the app's models on this computer: Microsoft ticked under Show models from, and OpenAI, NVIDIA, Google, and Meta not, a Turn on the gate button, Microsoft's Phi-4 at 8.3 GB with a Download button that waits for the outbound gate, and a line saying more models, and the outside engines, are on the Installers page](docs/screenshots/first-run.png)](docs/screenshots/first-run.png?raw=true) | [![The Installers page in the dark theme, on its Chat tab, with the five model makers: Microsoft's Phi-4, OpenAI's gpt-oss 20B, and NVIDIA's Nemotron 3.5 Lightning on this computer, Microsoft's Phi-3.5 Vision marked Reads pictures, Google's Gemma 4 26B and Meta's Llama 3.1 8B marked Not added, each with its license, its download size, and an Install button that waits for the outbound gate](docs/screenshots/installers.png)](docs/screenshots/installers.png?raw=true) |
+| [![The first run in the dark theme, with none of the app's models on this computer: a filter by where the maker is based, set to Everywhere, with United States, Not the United States, China, and France beside it, the eight makers under Show models from, each with its country, Microsoft ticked and the rest not, a Turn on the WAN gate button, and Microsoft's Phi-4 at 8.3 GB with a Download button that waits for the outbound gate](docs/screenshots/first-run.png)](docs/screenshots/first-run.png?raw=true) | [![Settings, Models, in the dark theme: the filter by where the maker is based, set to Everywhere, with United States, Not the United States, China, France, and United Arab Emirates beside it, then each maker with its country, Microsoft's Phi-4, OpenAI's gpt-oss 20B, and NVIDIA's Nemotron 3.5 Lightning on this computer, each with its switch on and an Uninstall button, Microsoft's Phi-3.5 Vision marked Reads pictures, and OpenAI's gpt-oss 120B marked a next step, under Next-step models](docs/screenshots/installers.png)](docs/screenshots/installers.png?raw=true) |
 
 | Models that read pictures | Settings: switch a model off, or uninstall it |
 | ------------------------- | --------------------------------------------- |
-| [![The Installers page in the light theme, on its Pictures tab, beside the Chat, Picture check, and Outside engines tabs: Microsoft's Phi-3.5 Vision at 2.3 GB with an Install button that waits for the outbound gate, and Phi-4-multimodal and Molmo-7B-O listed as coming in a later build, with no button](docs/screenshots/pictures.png)](docs/screenshots/pictures.png?raw=true) | [![Settings, Models, in the light theme, with the five model makers: Microsoft's Phi-4, OpenAI's gpt-oss 20B, and NVIDIA's Nemotron 3.5 Lightning on this computer, each with its switch on and an Uninstall button, Microsoft's Phi-3.5 Vision at 2.3 GB, and Google and Meta not picked, each with an Add button and its model's license and download size](docs/screenshots/settings.png)](docs/screenshots/settings.png?raw=true) |
+| [![Settings in the light theme, on Pictures under Installers: Microsoft's Phi-3.5 Vision at 2.3 GB with an Install button that waits for the outbound gate, and Phi-4-multimodal and Molmo-7B-O listed as coming in a later build, with no button](docs/screenshots/pictures.png)](docs/screenshots/pictures.png?raw=true) | [![Settings, Models, in the light theme: the filter by where the maker is based, set to Everywhere, with United Arab Emirates among the countries, then Microsoft, OpenAI, and NVIDIA, each marked United States, with Phi-4, gpt-oss 20B, and Nemotron 3.5 Lightning on this computer, each with its switch on and an Uninstall button, Microsoft's Phi-3.5 Vision at 2.3 GB, and OpenAI's gpt-oss 120B marked a next step](docs/screenshots/settings.png)](docs/screenshots/settings.png?raw=true) |
+
+| Next-step models: what this computer is missing |
+| ----------------------------------------------- |
+| [![Settings, Models, in the dark theme, on Next-step models: ten bigger models, makers in the United States first, OpenAI's gpt-oss 120B at 63.4 GB under 'You are missing the following capabilities to run this:' with the memory it needs and the memory this Mac can give, Meta's Llama 4 Scout at 61.1 GB with an Install button that waits for the outbound gate, and NVIDIA's Nemotron 3.5 Bolt 74B missing a copy for this computer's engine](docs/screenshots/next-steps.png)](docs/screenshots/next-steps.png?raw=true) |
 
 What each picture shows, and how they are made, is in
 [docs/screenshots](docs/screenshots).
@@ -82,10 +86,12 @@ computer, and it is ahead of this project in most ways. Here is how to choose.
 
 ### Why choose Rusty Business™
 
-- **A short list, on purpose.** It knows five models, one each from Microsoft,
-  OpenAI, NVIDIA, Google, and Meta, and on a Mac one more from Microsoft
-  that reads pictures. It shows the models of the makers you
-  pick: Microsoft to begin with, and any others you tick on a first run, add
+- **A short list, on purpose.** It knows nine models, one each from
+  Microsoft, OpenAI, NVIDIA, Meta, Alibaba, Z.ai, and Mistral AI, and two
+  from Google, and on a Mac one more from Microsoft that reads pictures.
+  Each maker shows where it is based, and the list can show only the
+  makers in the United States, only those outside it, or one country. It
+  shows the models of the makers you pick: Microsoft to begin with, and any others you tick on a first run, add
   or install in Settings under Models, each with one click. A model that is not on the list is never
   shown and never accepted, even when the engine holds it. Ollama's library
   is far larger, and open to models from many makers.
@@ -186,7 +192,7 @@ run models on your own computer. Here are the three side by side.
 | Runs a model on | A Mac with Apple silicon, or Linux; Windows with llama.cpp installed | macOS, Windows, and Linux | macOS, Windows, and Linux |
 | How you get it | A `.dmg`, an `.exe`, a `.deb`, an `.rpm`, or a `.tar.gz`, none signed yet | A download or one command, or a Docker image | A ZIP and a double-click on Windows; a copy of its repository and one script on macOS and Linux |
 | What does the work | Apple silicon's GPU, through MLX, or llama.cpp on Windows and Linux | The processor, or a graphics card through CUDA, ROCm, Metal, or Vulkan | The processor alone, or a graphics card through Vulkan, CUDA, or Metal |
-| Models | Five, on a fixed list, from the makers you pick, and on a Mac Phi-3.5 Vision for pictures; any other is refused. Grok, by xAI, GPT, by OpenAI, Claude, by Anthropic, and Gemini, by Google, each with your own key | Its own library, and models that run in its cloud | Models from Hugging Face, and GGUF files you bring |
+| Models | Nine, on a fixed list, from the makers you pick, each showing where its maker is based, and on a Mac Phi-3.5 Vision for pictures; any other is refused. Grok, by xAI, GPT, by OpenAI, Claude, by Anthropic, and Gemini, by Google, each with your own key | Its own library, and models that run in its cloud | Models from Hugging Face, and GGUF files you bring |
 | A model too big for memory | Not run here; Grok, GPT, Claude, or Gemini, with your own key, answers from its maker's computers | Can run in Ollama's cloud instead | For some, it keeps the core in memory and reads the rest from disk as it goes, so a fast disk matters |
 | Where you chat | A desktop window | Its app or a terminal | A dashboard in the browser, its chat, or a terminal |
 | For other programs | Nothing; it is a window for a person | An API on your computer, with Python and JavaScript libraries | An API on your computer in two common formats, and MCP tools |
@@ -559,10 +565,13 @@ next.
   Its engine, mlx-vlm, is not in the download yet: `pip install mlx-vlm`
   puts it on the Mac. Phi-4-multimodal and Molmo-7B-O are listed as coming,
   and scanned PDFs are not read. (On the roadmap: Reading images.)
-- **The Workflow view only reads.** A board gets there as a file: imported
-  with the `board` command in a terminal, which also keeps the two in step,
-  or put in the boards folder. The view cannot change a story or a slice
-  yet. (On the roadmap: Slices you can write.)
+- **The Workflow view moves slices, and writes nothing else.** A board
+  gets there as a file: imported with the `board` command in a terminal,
+  which also keeps the two in step, or put in the boards folder. The view
+  moves a slice from lane to lane under the rules, but cannot add a story
+  or a slice, or change their words, yet. (On the roadmap: Slices you can
+  write.) It can hand a slice to a model on this computer or your network,
+  kept to its time limit, which writes it into written.
 - **A board moves as a file.** [BOARD.md](BOARD.md) is the file's ruleset:
   what it holds, each rule, and why, so anyone can bring in a road of their
   own and build the other side. No direct API connection to a board's

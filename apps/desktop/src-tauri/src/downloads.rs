@@ -39,7 +39,7 @@ use tauri::ipc::Channel;
 use tokio::sync::watch;
 
 use crate::gate::{Gate, LanGate};
-use crate::{engine, models, remote};
+use crate::{engine, models, nextsteps, remote};
 
 /// Where the app downloads from.
 const SOURCE: &str = "https://huggingface.co";
@@ -52,7 +52,7 @@ const HOSTS: [&str; 2] = ["huggingface.co", "hf.co"];
 const MOST_HOPS: usize = 5;
 
 /// Room left on the disk after a download, so a download never fills it.
-const ROOM: u64 = 2_000_000_000;
+pub(crate) const ROOM: u64 = 2_000_000_000;
 
 /// How often the page is told how far a download has come.
 const EVERY: Duration = Duration::from_millis(250);
@@ -108,6 +108,26 @@ static GGUF_PINNED: LazyLock<Vec<Pinned>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../pinned-gguf-models.json")).unwrap_or_default()
 });
 
+/// The next-step models (`nextsteps.rs`) the app can download on a Mac. They
+/// are never offered as a first model, and a download of one asks first
+/// whether this computer has what it takes to run it.
+static NEXT_PINNED: LazyLock<Vec<Pinned>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../next-step-models.json")).unwrap_or_default()
+});
+
+/// The next-step models as GGUF files, for Windows and Linux.
+static NEXT_GGUF_PINNED: LazyLock<Vec<Pinned>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../next-step-gguf-models.json")).unwrap_or_default()
+});
+
+/// The next-step models for the engine that reads models laid out this way.
+pub(crate) fn next_pins_for(layout: models::Layout) -> &'static [Pinned] {
+    match layout {
+        models::Layout::Hub => &NEXT_PINNED,
+        models::Layout::Gguf => &NEXT_GGUF_PINNED,
+    }
+}
+
 /// The list for this system's engine.
 fn pins_here() -> &'static [Pinned] {
     pins_for(models::Layout::here())
@@ -123,7 +143,7 @@ fn pins_for(layout: models::Layout) -> &'static [Pinned] {
 
 /// True when a pin can be used as it is: an id with one slash, a revision that
 /// is a whole commit, and plain file names, each with its size and SHA-256.
-fn usable(pin: &Pinned) -> bool {
+pub(crate) fn usable(pin: &Pinned) -> bool {
     let hex_of = |text: &str, length: usize| {
         text.len() == length
             && text
@@ -317,7 +337,7 @@ pub fn sentence(why: Why, name: &str, needed: u64) -> String {
     }
 }
 
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9)
 }
 
@@ -379,7 +399,7 @@ fn same_disk(_: &Path, _: &Path) -> bool {
 /// `folder`.
 #[cfg(unix)]
 #[allow(clippy::unnecessary_cast)] // The two fields are different types on different systems.
-fn free_bytes(folder: &Path) -> Option<u64> {
+pub(crate) fn free_bytes(folder: &Path) -> Option<u64> {
     use std::ffi::CString;
     use std::mem::MaybeUninit;
     use std::os::unix::ffi::OsStrExt;
@@ -396,7 +416,7 @@ fn free_bytes(folder: &Path) -> Option<u64> {
 }
 
 #[cfg(not(unix))]
-fn free_bytes(_: &Path) -> Option<u64> {
+pub(crate) fn free_bytes(_: &Path) -> Option<u64> {
     None
 }
 
@@ -765,6 +785,11 @@ impl Downloads {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The app's own folder for downloads still being put together.
+    pub(crate) fn staging(&self) -> &Path {
+        &self.staging
+    }
+
     /// True while a download is running.
     pub fn running(&self) -> bool {
         self.slot().is_some()
@@ -1051,17 +1076,18 @@ pub async fn download_model(
     let client = client(&gate)?;
     let open = move |url: String| open_url(client.clone(), url);
     let layout = models::Layout::here();
-    let done = download_through(
-        &downloads,
-        &gate,
-        &id,
-        pins_here(),
-        layout,
-        hub,
-        open,
-        report,
-    )
-    .await?;
+    // A next-step model downloads only when this computer has what it takes
+    // to run it: the page offers Install only then, and this asks again.
+    let pins = if engine::is_next_step(&name_of(&id)) {
+        let computer = nextsteps::this_computer(downloads.staging());
+        if let Some(why) = nextsteps::refusal(&id, &computer) {
+            return Err(why);
+        }
+        next_pins_for(layout)
+    } else {
+        pins_here()
+    };
+    let done = download_through(&downloads, &gate, &id, pins, layout, hub, open, report).await?;
     if reloads_after(layout, &done) {
         engine::reload_models(&base).await;
     }
@@ -1296,21 +1322,25 @@ mod tests {
 
     // -- The list ------------------------------------------------------------
 
+    /// The chat models the app can download, in the list's order.
+    const CHAT: [&str; 9] = [
+        "Phi-4",
+        "gpt-oss 20B",
+        "Nemotron 3.5 Lightning",
+        "Gemma 4 26B",
+        "Gemma 4 31B",
+        "Llama 3.1 8B",
+        "Qwen3.8 27B",
+        "GLM-4.7 Flash",
+        "Ministral 3 14B",
+    ];
+
     #[test]
     fn every_model_on_the_list_is_pinned_and_nothing_else_is() {
         let read: Vec<Pinned> =
             serde_json::from_str(include_str!("../pinned-models.json")).unwrap();
         assert_eq!(read.len(), PINNED.len());
-        assert_eq!(
-            names_of(&offers_from(&PINNED)),
-            [
-                "Phi-4",
-                "gpt-oss 20B",
-                "Nemotron 3.5 Lightning",
-                "Gemma 4 26B",
-                "Llama 3.1 8B"
-            ]
-        );
+        assert_eq!(names_of(&offers_from(&PINNED)), CHAT);
         let ids: BTreeSet<&str> = PINNED.iter().map(|pin| pin.id.as_str()).collect();
         assert_eq!(ids.len(), PINNED.len(), "each model is pinned once");
         for pin in PINNED.iter() {
@@ -1364,7 +1394,14 @@ mod tests {
                     17_792_581_692
                 ),
                 ("mlx-community/gemma-4-26b-a4b-it-4bit", 15_373_586_252),
+                ("mlx-community/gemma-4-31b-it-4bit", 18_444_419_448),
                 ("mlx-community/Llama-3.1-8B-Instruct-4bit", 4_534_808_112),
+                ("mlx-community/Qwen3.8-27B-4bit", 16_074_308_726),
+                ("mlx-community/GLM-4.7-Flash-4bit", 16_872_847_972),
+                (
+                    "mlx-community/Ministral-3-14B-Instruct-2512-4bit",
+                    8_458_564_653
+                ),
             ]
         );
         let offered: Vec<u64> = offers_from(&PINNED)
@@ -1378,7 +1415,11 @@ mod tests {
                 12_104_215_835,
                 17_792_581_692,
                 15_373_586_252,
-                4_534_808_112
+                18_444_419_448,
+                4_534_808_112,
+                16_074_308_726,
+                16_872_847_972,
+                8_458_564_653
             ]
         );
         let licenses: Vec<String> = offers_from(&PINNED)
@@ -1392,7 +1433,11 @@ mod tests {
                 "Apache 2.0",
                 "OpenMDW 1.1",
                 "Apache 2.0",
-                "Llama 3.1 Community License"
+                "Apache 2.0",
+                "Llama 3.1 Community License",
+                "Apache 2.0",
+                "MIT",
+                "Apache 2.0"
             ]
         );
     }
@@ -1450,15 +1495,7 @@ mod tests {
 
     // Brad, 2026-11-19: "add an engine to linux and windows distro's", with
     // its models "Maker first, then ggml-org (Recommended)". On Windows and
-    // Linux, the same five models come as GGUF files for `llama-server`.
-
-    const FIVE: [&str; 5] = [
-        "Phi-4",
-        "gpt-oss 20B",
-        "Nemotron 3.5 Lightning",
-        "Gemma 4 26B",
-        "Llama 3.1 8B",
-    ];
+    // Linux, the same chat models come as GGUF files for `llama-server`.
 
     #[test]
     fn every_gguf_model_is_pinned_from_the_maker_first_then_ggml_org() {
@@ -1468,8 +1505,8 @@ mod tests {
         assert_eq!(read.len(), GGUF_PINNED.len());
         assert_eq!(
             names_of(&offers_from(&GGUF_PINNED)),
-            FIVE,
-            "the same five models as on a Mac"
+            CHAT,
+            "the same chat models as on a Mac"
         );
         let owners: Vec<&str> = GGUF_PINNED
             .iter()
@@ -1477,7 +1514,17 @@ mod tests {
             .collect();
         assert_eq!(
             owners,
-            ["microsoft", "ggml-org", "ggml-org", "google", "ggml-org"]
+            [
+                "microsoft",
+                "ggml-org",
+                "ggml-org",
+                "google",
+                "google",
+                "ggml-org",
+                "ggml-org",
+                "ggml-org",
+                "mistralai"
+            ]
         );
         let makers = [
             ("Microsoft", "microsoft"),
@@ -1485,6 +1532,9 @@ mod tests {
             ("NVIDIA", "nvidia"),
             ("Google", "google"),
             ("Meta", "meta-llama"),
+            ("Alibaba", "Qwen"),
+            ("Z.ai", "zai-org"),
+            ("Mistral AI", "mistralai"),
         ];
         for pin in GGUF_PINNED.iter() {
             assert!(usable(pin), "{} is not usable as pinned", pin.id);
@@ -1548,7 +1598,11 @@ mod tests {
                 12_109_566_624,
                 18_898_091_584,
                 14_439_363_584,
-                6_036_116_480
+                17_651_001_568,
+                6_036_116_480,
+                19_403_684_480,
+                18_244_193_920,
+                8_239_593_024
             ]
         );
         let licenses: Vec<String> = offers_from(&GGUF_PINNED)
@@ -1562,20 +1616,39 @@ mod tests {
                 "Apache 2.0",
                 "OpenMDW 1.1",
                 "Apache 2.0",
-                "Llama 3.1 Community License"
+                "Apache 2.0",
+                "Llama 3.1 Community License",
+                "Apache 2.0",
+                "MIT",
+                "Apache 2.0"
             ]
         );
     }
 
+    // Brad, 2026-11-28, of how big the newer models may be: "Fits this
+    // computer (Recommended)". Every download stays under 20 GB, as the
+    // biggest already on the list did.
     #[test]
-    fn every_system_is_offered_the_five_models() {
+    fn every_download_fits_in_twenty_gigabytes() {
+        for pin in PINNED.iter().chain(GGUF_PINNED.iter()) {
+            assert!(
+                pin.bytes() <= 20_000_000_000,
+                "{} is {} bytes",
+                pin.id,
+                pin.bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn every_system_is_offered_the_same_chat_models() {
         // Windows and Linux were offered nothing before llama-server.
-        assert_eq!(names_of(&offers()), FIVE);
+        assert_eq!(names_of(&offers()), CHAT);
         let gguf: Vec<&str> = pins_for(Layout::Gguf)
             .iter()
             .map(|pin| pin.id.as_str())
             .collect();
-        assert_eq!(gguf.len(), 5);
+        assert_eq!(gguf.len(), CHAT.len());
         assert!(
             gguf.iter().all(|id| id.to_lowercase().contains("gguf")),
             "Windows and Linux get the GGUF list: {gguf:?}"

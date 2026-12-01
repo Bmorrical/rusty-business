@@ -35,6 +35,7 @@ import {
 import {
   FIRST_MAKER,
   HEIGHT,
+  NEXT_STEPS_HERE,
   NOT_STARTED,
   NO_MODEL,
   OUTSIDE_NOT_ADDED,
@@ -69,6 +70,8 @@ const PINNED = 'apps/desktop/src-tauri/pinned-models.json';
 const MAKERS = 'apps/desktop/src-tauri/src/makers.rs';
 const OUTSIDE = 'apps/desktop/src-tauri/src/outside.rs';
 const VISION = 'apps/desktop/src-tauri/src/vision.rs';
+const NEXT = 'apps/desktop/src-tauri/src/nextsteps.rs';
+const NEXT_PINNED = 'apps/desktop/src-tauri/next-step-models.json';
 
 // The pages that show the app's pictures.
 const PAGES = ['README.md', 'apps/desktop/README.md', GALLERY];
@@ -166,11 +169,14 @@ function offPanel() {
   return page.match(/<template v-else>\n(\s+<p id="engine-error"><span class="dot off"[\s\S]*?)<\/template>/)?.[1];
 }
 
-/** The app's allow-list, read from the Rust source. */
-function catalog() {
+/** One list of models in engine.rs, `CATALOG` or `NEXT_STEPS`, read from the Rust source. */
+function entriesOf(list) {
+  const engine = read(ENGINE);
+  const start = engine.indexOf(`const ${list}: &[CatalogEntry]`);
+  assert.ok(start >= 0, `${ENGINE} has lost ${list}`);
   const entry =
     /CatalogEntry \{\s+needle: "([^"]+)",\s+name: "([^"]+)",\s+maker: "([^"]+)",\s+license: "([^"]+)",\s+context: ([\d_]+),\s+pictures: (true|false),?\s+\}/g;
-  return [...read(ENGINE).matchAll(entry)].map(([, needle, name, maker, license, context, pictures]) => ({
+  return [...engine.slice(start, engine.indexOf('\n];', start)).matchAll(entry)].map(([, needle, name, maker, license, context, pictures]) => ({
     needle,
     name,
     maker,
@@ -178,6 +184,16 @@ function catalog() {
     context: Number(context.replaceAll('_', '')),
     pictures: pictures === 'true',
   }));
+}
+
+/** The app's allow-list, the models it offers before any next step. */
+function catalog() {
+  return entriesOf('CATALOG');
+}
+
+/** The next-step models, which Settings lists under Next-step models. */
+function nextSteps() {
+  return entriesOf('NEXT_STEPS');
 }
 
 /** The chat models on the list: a model that reads pictures runs elsewhere. */
@@ -259,7 +275,7 @@ test('the folder holds the set, the chats behind it, and its README, and nothing
   const files = readdirSync(path.join(REPO, FOLDER))
     .filter((name) => !name.startsWith('.'))
     .sort();
-  const expected = [...SCENES.map((scene) => scene.file), 'README.md', 'chats.json'].sort();
+  const expected = [...SCENES.map((scene) => scene.file), 'README.md', 'chats.json', 'next-steps.json'].sort();
   assert.deepEqual(files, expected);
 
   const gallery = read(GALLERY);
@@ -276,6 +292,7 @@ test('the gallery says how the pictures are made, and that they are not captures
   assert.match(made, /make screenshots/);
   assert.match(made, /not captures of the app's window/);
   assert.match(made, /\]\(chats\.json\)/);
+  assert.match(made, /\]\(next-steps\.json\)/);
   assert.match(made, /Nothing is sent to a model/);
 });
 
@@ -304,6 +321,10 @@ test('each scene is a picture the script can make', () => {
         new RegExp(`@click="openTab\\('${scene.page}', '[a-z]+'\\)">${scene.tab}</button>`),
         `${scene.file} opens a tab its page has`,
       );
+    }
+    if (scene.heading) {
+      assert.ok(scene.page, `${scene.file} scrolls to a heading on a page it opens`);
+      assert.ok(read('apps/desktop/src/App.vue').includes(`>${scene.heading}</h3>`), `${scene.file} scrolls to a heading the page has`);
     }
     if (scene.thinking) {
       const chat = chats.find((entry) => entry.id === scene.open);
@@ -425,7 +446,7 @@ test('on a first run, the app offers its models with their sizes, and the quicke
   assert.deepEqual(firstRunOffers(engineOff(engine)), [], 'nor with models on the disk and the engine off');
   assert.deepEqual(
     engine.offers.map((offer) => formatSize(offer.bytes)),
-    ['8.3 GB', '12.1 GB', '17.8 GB', '15.4 GB', '4.5 GB'],
+    ['8.3 GB', '12.1 GB', '17.8 GB', '15.4 GB', '18.4 GB', '4.5 GB', '16.1 GB', '16.9 GB', '8.5 GB'],
   );
   assert.equal(quickest(engine.offers), 'mlx-community/Llama-3.1-8B-Instruct-4bit');
 
@@ -467,8 +488,9 @@ test('the page downloads a model only when its Download button is pressed', () =
   const installs = [...page.matchAll(/\binstall\(/g)].map((match) => page.slice(match.index - 30, match.index));
   assert.deepEqual(
     installs.map((before) => /async function $|@click="$/.test(before)),
-    // One Install on the Chat tab, one on the Pictures tab.
-    [true, true, true],
+    // One Install on the Chat tab, one on the Pictures tab, and one under
+    // Next-step models.
+    [true, true, true, true],
     'install() is defined once and called only from a button',
   );
   assert.match(page, /\{\{ formatSize\(offer\.bytes\) \}\}/, 'each offer shows its size');
@@ -495,7 +517,7 @@ test('while a model downloads, the page shows it, stops it on Cancel, and starts
   const cancel = page.match(/\nasync function cancelDownload\(\) \{\n([\s\S]*?)\n\}\n/)?.[1] ?? '';
   assert.match(cancel, /await invoke\("stop_download"\)/, 'Cancel asks Rust to stop the download');
 
-  const row = page.match(/<li v-for="offer in offers"[\s\S]*?<\/li>/)?.[0] ?? '';
+  const row = page.match(/<li v-for="offer in shownOffers"[\s\S]*?<\/li>/)?.[0] ?? '';
   assert.match(row, /\{\{\s*offer\.id === quick \? " · quickest to start" : ""\s*\}\}/, 'the quickest to start is pointed to');
   assert.match(row, /by \{\{ offer\.maker \}\} · \{\{ offer\.license \}\} · .*\{\{ formatSize\(offer\.bytes\) \}\}/, 'each offer gives its maker, its license, and its size');
   assert.match(row, /<progress\s+:value="progress\?\.total \? downloaded\(progress\) : undefined"/, 'a download shows how far it has come');
@@ -682,30 +704,61 @@ test('the stand-in picks the makers as the app does before the person picks', ()
   assert.deepEqual([google.models, google.onDisk], [[], []]);
   assert.deepEqual(google.setAside, engine.models, 'a saved chat still names the model that wrote it');
   assert.deepEqual(Object.keys(google), Object.keys(engine), 'the report keeps its fields, in order');
-  assert.deepEqual(google.offers.map((offer) => offer.name), ['Gemma 4 26B']);
+  assert.deepEqual(google.offers.map((offer) => offer.name), ['Gemma 4 26B', 'Gemma 4 31B']);
   assert.equal(google.hidden, engine.hidden);
 
-  // Settings lists every maker with its models, as makers.rs reports them.
-  const status = makersStatus(engine, ['Microsoft', 'Meta']);
+  // Settings lists every maker with its models, as makers.rs reports them:
+  // the next-step models come after each maker's others, and a maker with
+  // only next-step models comes last.
+  const status = makersStatus(engine, ['Microsoft', 'Meta'], [], NEXT_STEPS_HERE);
   assert.deepEqual(
-    status.map((maker) => [maker.name, maker.picked]),
-    [['Microsoft', true], ['OpenAI', false], ['NVIDIA', false], ['Google', false], ['Meta', true]],
+    status.map((maker) => [maker.name, maker.country, maker.picked]),
+    [
+      ['Microsoft', 'United States', true],
+      ['OpenAI', 'United States', false],
+      ['NVIDIA', 'United States', false],
+      ['Google', 'United States', false],
+      ['Meta', 'United States', true],
+      ['Alibaba', 'China', false],
+      ['Z.ai', 'China', false],
+      ['Mistral AI', 'France', false],
+      ['Thinking Machines Lab', 'United States', false],
+      ['Nous Research', 'United States', false],
+      ['TII', 'United Arab Emirates', false],
+    ],
   );
+  assert.deepEqual(status.map((maker) => maker.name), [...new Set([...catalog(), ...nextSteps()].map((entry) => entry.maker))], 'the makers, in the order engine.rs lists them');
   assert.deepEqual(Object.keys(status[0]), fieldsOf(MAKERS, 'Maker'));
   assert.deepEqual(Object.keys(status[0].models[0]), fieldsOf(MAKERS, 'Listed'));
   assert.deepEqual(
-    status.map((maker) => maker.models.map((model) => [model.name, model.license, model.onDisk])),
+    status.map((maker) => maker.models.map((model) => [model.name, model.license, model.onDisk, model.nextStep])),
     [
-      [['Phi-4', 'MIT', true]],
-      [['gpt-oss 20B', 'Apache 2.0', true]],
-      [['Nemotron 3.5 Lightning', 'OpenMDW 1.1', true]],
-      [['Gemma 4 26B', 'Apache 2.0', false]],
-      [['Llama 3.1 8B', 'Llama 3.1 Community License', false]],
+      [['Phi-4', 'MIT', true, false]],
+      [['gpt-oss 20B', 'Apache 2.0', true, false], ['gpt-oss 120B', 'Apache 2.0', false, true]],
+      [
+        ['Nemotron 3.5 Lightning', 'OpenMDW 1.1', true, false],
+        ['Nemotron 3.5 Bolt 74B', 'OpenMDW 1.1', false, true],
+        ['Nemotron 3.5 Super VL 120B', 'OpenMDW 1.1', false, true],
+      ],
+      [['Gemma 4 26B', 'Apache 2.0', false, false], ['Gemma 4 31B', 'Apache 2.0', false, false]],
+      [['Llama 3.1 8B', 'Llama 3.1 Community License', false, false], ['Llama 4 Scout', 'Llama 4 Community License', false, true]],
+      [['Qwen3.8 27B', 'Apache 2.0', false, false], ['Qwen3.8 Flash Next', 'Qwen Community License 1.0', false, true]],
+      [['GLM-4.7 Flash', 'MIT', false, false], ['GLM-4.5 Air', 'MIT', false, true]],
+      [['Ministral 3 14B', 'Apache 2.0', false, false], ['Devstral 2 123B', 'Modified MIT License', false, true]],
+      [['Inkling 2 Mini', 'Apache 2.0', false, true]],
+      [['Hermes 4 70B', 'Llama 3.1 Community License', false, true]],
+      [['Falcon-H1 34B', 'Falcon LLM License', false, true]],
     ],
   );
+  // Each next-step model is listed with the license engine.rs gives it, and
+  // with no download here: Settings offers it under Next-step models.
+  for (const entry of nextSteps()) {
+    const model = status.find((maker) => maker.name === entry.maker).models.find((listed) => listed.name === entry.name);
+    assert.deepEqual([model.license, model.offer, model.nextStep], [entry.license, null, true], `${entry.name} is listed as engine.rs has it`);
+  }
 });
 
-test('the stand-in answers the twelve calls the pictures need, and refuses the rest', async () => {
+test('the stand-in answers the thirteen calls the pictures need, and refuses the rest', async () => {
   const { engine, chats } = recorded();
   const sessions = sessionsFrom(chats, new Date(2026, 0, 15, 9, 0));
 
@@ -717,7 +770,21 @@ test('the stand-in answers the twelve calls the pictures need, and refuses the r
   assert.equal(cleared, 1, 'what the page kept from an earlier picture is cleared');
   const picked = pickedAtFirst(engine);
   assert.deepEqual(plain(await invoke('engine_status')), plain(forMakers(engine, picked)));
-  assert.deepEqual(plain(await invoke('makers_status')), plain(makersStatus(engine, picked, PICTURE_OFFERS)));
+  assert.deepEqual(plain(await invoke('makers_status')), plain(makersStatus(engine, picked, PICTURE_OFFERS, NEXT_STEPS_HERE)));
+
+  // The next-step models come as nextsteps.rs gives them, in the order
+  // engine.rs lists them, each either offered or missing something.
+  assert.deepEqual(plain(await invoke('next_step_models')), NEXT_STEPS_HERE);
+  assert.deepEqual(NEXT_STEPS_HERE.map((next) => next.name), nextSteps().map((entry) => entry.name));
+  for (const next of NEXT_STEPS_HERE) {
+    assert.deepEqual(Object.keys(next), fieldsOf(NEXT, 'NextStep'), `the stand-in gives ${next.name} in the fields nextsteps.rs gives`);
+    assert.ok((next.offer === null) !== (next.missing.length === 0), `${next.name} is either offered or missing something`);
+    if (next.offer) {
+      const pin = JSON.parse(read(NEXT_PINNED)).find((entry) => entry.id === next.offer.id);
+      assert.ok(pin, `${next.name} is offered from a pinned copy`);
+      assert.equal(next.offer.bytes, pin.files.reduce((sum, file) => sum + file.bytes, 0), `${next.name} is offered at its pinned size`);
+    }
+  }
 
   // Phi-3.5 Vision is offered under Microsoft after Phi-4, as on a Mac, and
   // marked as reading pictures. The engine's offers, the first run's, leave it

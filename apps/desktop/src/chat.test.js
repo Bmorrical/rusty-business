@@ -16,6 +16,8 @@ import {
   downloaded,
   downloadLine,
   firstRunOffers,
+  firstRunMakers,
+  nextStepLine,
   modelShelf,
   changeLines,
   parseToolCall,
@@ -110,6 +112,11 @@ import {
   picturesOf,
   shrunkSize,
   PICTURES_PER_QUESTION,
+  countryChoices,
+  inCountry,
+  makersIn,
+  offersIn,
+  UNITED_STATES,
 } from "./chat.js";
 
 test("a title is the first line with text, cut to fit", () => {
@@ -612,6 +619,66 @@ const MAKERS = [
   { name: "Meta", picked: false, models: [] },
 ];
 
+// Brad, 2026-11-25: "put in the country of origin and it's filterable", so
+// the "user can easily see what is us and what is not". Then, 2026-11-28:
+// "US / not US + each (Recommended)".
+const PLACED = [
+  { name: "Microsoft", country: "United States", picked: true },
+  { name: "Google", country: "United States", picked: true },
+  { name: "Alibaba", country: "China", picked: false },
+  { name: "Mistral AI", country: "France", picked: true },
+  { name: "Z.ai", country: "China", picked: false },
+];
+
+test("the country filter is everywhere, the United States, not the United States, then each other country", () => {
+  assert.deepEqual(countryChoices(PLACED), [
+    { key: "all", label: "Everywhere" },
+    { key: "us", label: UNITED_STATES },
+    { key: "not-us", label: "Not the United States" },
+    { key: "China", label: "China" },
+    { key: "France", label: "France" },
+  ]);
+  // One country, or none known, needs no filter.
+  assert.deepEqual(countryChoices(PLACED.slice(0, 2)), []);
+  assert.deepEqual(countryChoices([{ name: "Acme" }, { name: "Other" }]), []);
+  assert.deepEqual(countryChoices(null), []);
+  // Without a maker in the United States, there is no US / not US pair.
+  assert.deepEqual(countryChoices(PLACED.slice(2)).map((choice) => choice.key), ["all", "China", "France"]);
+});
+
+test("the filter keeps the makers based there, in the list's order", () => {
+  const names = (key) => makersIn(PLACED, key).map((maker) => maker.name);
+  assert.deepEqual(names("all"), ["Microsoft", "Google", "Alibaba", "Mistral AI", "Z.ai"]);
+  assert.deepEqual(names(undefined), names("all"));
+  assert.deepEqual(names("us"), ["Microsoft", "Google"]);
+  assert.deepEqual(names("not-us"), ["Alibaba", "Mistral AI", "Z.ai"]);
+  assert.deepEqual(names("China"), ["Alibaba", "Z.ai"]);
+  assert.deepEqual(names("France"), ["Mistral AI"]);
+  assert.deepEqual(names("Canada"), []);
+  // A maker whose country is not known is outside the United States, and in no other country.
+  assert.equal(inCountry({ name: "Acme" }, "not-us"), true);
+  assert.equal(inCountry({ name: "Acme" }, "us"), false);
+  assert.equal(inCountry({ name: "Acme" }, "China"), false);
+  assert.deepEqual(makersIn(null, "us"), []);
+});
+
+test("the offers follow their maker through the filter, and nothing is picked for the person", () => {
+  const offers = [
+    { id: "a", maker: "Microsoft" },
+    { id: "b", maker: "Alibaba" },
+    { id: "c", maker: "Mistral AI" },
+  ];
+  const ids = (key) => offersIn(offers, PLACED, key).map((offer) => offer.id);
+  assert.deepEqual(ids("all"), ["a", "b", "c"]);
+  assert.deepEqual(ids(""), ["a", "b", "c"]);
+  assert.deepEqual(ids("us"), ["a"]);
+  assert.deepEqual(ids("not-us"), ["b", "c"]);
+  assert.deepEqual(ids("France"), ["c"]);
+  assert.deepEqual(offersIn(null, PLACED, "us"), []);
+  // Filtering changes what shows, never which makers are picked.
+  assert.deepEqual(pickedMakers(PLACED), ["Microsoft", "Google", "Mistral AI"]);
+});
+
 test("one click adds or removes a maker, and the list keeps its order", () => {
   assert.deepEqual(pickedMakers(MAKERS), ["Microsoft", "Google"]);
   assert.deepEqual(withMaker(MAKERS, "Meta", true), ["Microsoft", "Google", "Meta"]);
@@ -640,6 +707,25 @@ test("each model in Settings gives its license, and its size or that it is here"
     listedLine({ name: "Llama 3.1 8B", license: "Llama 3.1 Community License", onDisk: false, offer: null }),
     "Llama 3.1 Community License · no download for this computer",
   );
+});
+
+test("a next-step model points to Next-step models, and the first run leaves it out", () => {
+  // Brad, 2026-12-01: "I want RB to add some "next step" models, in app it
+  // would show "you are missing the following capabilities to run this" and
+  // pick the next 10, us first but not exclusive".
+  const scout = { name: "Llama 4 Scout", license: "Llama 4 Community License", onDisk: false, offer: null, nextStep: true };
+  assert.equal(listedLine(scout), "Llama 4 Community License · a next step, under Next-step models");
+  // On the disk, it reads like any other model.
+  assert.equal(listedLine({ ...scout, onDisk: true }), "Llama 4 Community License · on this computer");
+  const meta = { name: "Meta", models: [{ name: "Llama 3.1 8B", nextStep: false }, scout] };
+  const tii = { name: "TII", models: [{ name: "Falcon-H1 34B", nextStep: true }] };
+  assert.deepEqual(firstRunMakers([meta, tii]), [meta]);
+  assert.deepEqual(firstRunMakers(undefined), []);
+  const next = { name: "gpt-oss 120B", maker: "OpenAI", license: "Apache 2.0", bytes: 63_387_346_208, onDisk: false };
+  assert.equal(nextStepLine(next), "OpenAI · Apache 2.0 · 63.4 GB");
+  assert.equal(nextStepLine({ ...next, onDisk: true }), "OpenAI · Apache 2.0 · 63.4 GB · on this computer");
+  // No copy for this computer's engine: no size.
+  assert.equal(nextStepLine({ ...next, bytes: null }), "OpenAI · Apache 2.0");
 });
 
 test("each model on the Installers page says the same, and when it waits for its maker", () => {

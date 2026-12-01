@@ -1,0 +1,144 @@
+[
+  {
+    "name": "gpt-oss 120B",
+    "maker": "OpenAI",
+    "country": "United States",
+    "license": "Apache 2.0",
+    "context": 131072,
+    "bytes": 63414988811,
+    "missing": [
+      "Memory: gpt-oss 120B needs about 79.3 GB to run, and this Mac can give a model 77.3 GB."
+    ],
+    "onDisk": false,
+    "offer": null
+  },
+  {
+    "name": "Llama 4 Scout",
+    "maker": "Meta",
+    "country": "United States",
+    "license": "Llama 4 Community License",
+    "context": 10485760,
+    "bytes": 61143654248,
+    "missing": [],
+    "onDisk": false,
+    "offer": {
+      "id": "mlx-community/Llama-4-Scout-17B-16E-Instruct-4bit",
+      "name": "Llama 4 Scout",
+      "maker": "Meta",
+      "license": "Llama 4 Community License",
+      "bytes": 61143654248
+    }
+  },
+  {
+    "name": "Nemotron 3.5 Bolt 74B",
+    "maker": "NVIDIA",
+    "country": "United States",
+    "license": "OpenMDW 1.1",
+    "context": 262144,
+    "bytes": null,
+    "missing": [
+      "A copy for this computer's engine: no one has published Nemotron 3.5 Bolt 74B as an MLX model."
+    ],
+    "onDisk": false,
+    "offer": null
+  },
+  {
+    "name": "Nemotron 3.5 Super VL 120B",
+    "maker": "NVIDIA",
+    "country": "United States",
+    "license": "OpenMDW 1.1",
+    "context": 1048576,
+    "bytes": null,
+    "missing": [
+      "A copy for this computer's engine: no one has published Nemotron 3.5 Super VL 120B as an MLX model."
+    ],
+    "onDisk": false,
+    "offer": null
+  },
+  {
+    "name": "Inkling 2 Mini",
+    "maker": "Thinking Machines Lab",
+    "country": "United States",
+    "license": "Apache 2.0",
+    "context": 1048576,
+    "bytes": null,
+    "missing": [
+      "An engine that runs it: Inkling 2 Mini needs a newer engine than mlx-lm 0.32.2, the one this app is checked with."
+    ],
+    "onDisk": false,
+    "offer": null
+  },
+  {
+    "name": "Hermes 4 70B",
+    "maker": "Nous Research",
+    "country": "United States",
+    "license": "Llama 3.1 Community License",
+    "context": 131072,
+    "bytes": 39705993361,
+    "missing": [],
+    "onDisk": false,
+    "offer": {
+      "id": "mlx-community/Hermes-4-70B-4bit",
+      "name": "Hermes 4 70B",
+      "maker": "Nous Research",
+      "license": "Llama 3.1 Community License",
+      "bytes": 39705993361
+    }
+  },
+  {
+    "name": "Qwen3.8 Flash Next",
+    "maker": "Alibaba",
+    "country": "China",
+    "license": "Qwen Community License 1.0",
+    "context": 262144,
+    "bytes": null,
+    "missing": [
+      "An engine that runs it: Qwen3.8 Flash Next needs a newer engine than mlx-lm 0.32.2, the one this app is checked with."
+    ],
+    "onDisk": false,
+    "offer": null
+  },
+  {
+    "name": "GLM-4.5 Air",
+    "maker": "Z.ai",
+    "country": "China",
+    "license": "MIT",
+    "context": 131072,
+    "bytes": 60160164776,
+    "missing": [],
+    "onDisk": false,
+    "offer": {
+      "id": "mlx-community/GLM-4.5-Air-4bit",
+      "name": "GLM-4.5 Air",
+      "maker": "Z.ai",
+      "license": "MIT",
+      "bytes": 60160164776
+    }
+  },
+  {
+    "name": "Devstral 2 123B",
+    "maker": "Mistral AI",
+    "country": "France",
+    "license": "Modified MIT License",
+    "context": 262144,
+    "bytes": 70347759447,
+    "missing": [
+      "Memory: Devstral 2 123B needs about 87.9 GB to run, and this Mac can give a model 77.3 GB."
+    ],
+    "onDisk": false,
+    "offer": null
+  },
+  {
+    "name": "Falcon-H1 34B",
+    "maker": "TII",
+    "country": "United Arab Emirates",
+    "license": "Falcon LLM License",
+    "context": 262144,
+    "bytes": null,
+    "missing": [
+      "A copy for this computer's engine: no one has published Falcon-H1 34B as an MLX model."
+    ],
+    "onDisk": false,
+    "offer": null
+  }
+]
