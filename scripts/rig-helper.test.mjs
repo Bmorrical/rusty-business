@@ -15,7 +15,8 @@
 // shell; or when the signing differs from rig.rs's by a byte.
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { copyFileSync, mkdtempSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -328,4 +329,17 @@ test('MIG slices are read from nvidia-smi, card by card', () => {
     [],
   ]);
   assert.throws(() => composeOf(checkedSplit(SLICES), { host: '192.168.1.20', models: '/m', keys: '/k', migs: [] }), /has no slice/);
+});
+
+test('the helper starts from a folder with a space and a "#" in its path', async () => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'rig helper #'));
+  const copy = path.join(folder, 'rig-helper.mjs');
+  copyFileSync(fileURLToPath(new URL('rig-helper.mjs', import.meta.url)), copy);
+  // With no flags, a helper that starts says what it needs and leaves with 1.
+  // One that never starts says nothing and leaves with 0.
+  const left = await new Promise((resolve) => {
+    execFile(process.execPath, [copy], { timeout: 10_000 }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stderr }));
+  });
+  assert.equal(left.code, 1);
+  assert.match(left.stderr, /^Give --listen as the rig's own private address/);
 });

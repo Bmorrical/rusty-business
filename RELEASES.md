@@ -32,7 +32,7 @@ No version went out as 0.1.0, 0.4.0, or 0.8.2.
 
 **Good to know**
 
-- On a computer with no key store, the boards stay as files, and the app says so when it starts.
+- On a computer with no key store, the boards stay as files, and the app says so when it starts. Once `boards.db` is in the folder, the files are never used in its place: when it does not open, the boards stay closed, and the app and `rusty-business board` say why and change nothing.
 - The rig helper needs Docker with the NVIDIA container toolkit on the rig, and MIG slices made with `nvidia-smi` before a card in slices is sent.
 - What crosses between two installs is signed but not sealed, so pair them only on a network you trust.
 - A next-step model reads how much memory this computer has and how much space is free beside the models folder. Both are read here, and nothing about them leaves. A Mac gives a model three quarters of its memory.

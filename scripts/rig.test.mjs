@@ -19,7 +19,10 @@
 // them.
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { copyFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -253,4 +256,36 @@ test('the Rig pane picks shares or slices per card, takes a file per model, and 
   const save = send.indexOf('invoke("save_rig", { plan: planOf(rigDraft.value) })');
   assert.ok(save >= 0 && save < send.indexOf('invoke("send_split")'), 'the split is sent before the plan is checked and kept');
   assert.doesNotMatch(send, /invoke\("send_split",/, 'the page sends the split itself, not the plan Rust kept');
+});
+
+/** A port nothing on this computer is listening on. */
+function freePort() {
+  return new Promise((resolve) => {
+    const server = http.createServer().listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+test('the fake rig starts from a folder with a space and a "#" in its path', async () => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'fake rig #'));
+  const copy = path.join(folder, 'fake-rig.mjs');
+  copyFileSync(path.join(REPO, 'scripts', 'fake-rig.mjs'), copy);
+  const port = await freePort();
+  const child = spawn(process.execPath, [copy, String(port)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    const said = await new Promise((resolve, reject) => {
+      let out = '';
+      child.stdout.on('data', (data) => {
+        out += data;
+        if (out.includes('\n')) resolve(out);
+      });
+      child.on('exit', (code) => reject(new Error(`the fake rig left with ${code} and started nothing`)));
+      setTimeout(() => reject(new Error('the fake rig said nothing in 10 seconds')), 10_000).unref();
+    });
+    assert.equal(said, `fake rig model at http://127.0.0.1:${port}/v1\n`);
+  } finally {
+    child.kill();
+  }
 });

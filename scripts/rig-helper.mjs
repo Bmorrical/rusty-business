@@ -32,6 +32,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** The header a signed request carries, and the one an answer proves itself with. */
 export const SIGNED = 'Rusty-Business-Install';
@@ -429,7 +430,19 @@ export function optionsOf(argv) {
   return { ...options, host: listen[1], port: Number(listen[2]) };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+/**
+ * Whether node was told to run this file, from whatever folder it is in: a
+ * space, a "#", a link, or a drive letter in the path makes no difference.
+ */
+function launched() {
+  try {
+    return Boolean(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+}
+
+if (launched()) {
   try {
     const options = optionsOf(process.argv.slice(2));
     const keyFile = fs.statSync(options.key);

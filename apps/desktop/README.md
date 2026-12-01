@@ -500,7 +500,11 @@ and whenever it lists the boards, and the file is left where it is. From
 then on the database's copy is the one the app reads and writes: a change
 goes there, not back to the file. To take a board out as a file, use
 `rusty-business board export`. On a computer with no key store, the app
-keeps the boards as files, as below, and says so when it starts.
+keeps the boards as files, as below, and says so when it starts. Once
+`boards.db` is in the folder, the files are never used in its place: when
+the database does not open, its key missing or wrong, the boards stay
+closed. Every read and write is refused with why, nothing is written, and
+`rusty-business board` leaves with 1.
 
 The file's ruleset is [BOARD.md](../../BOARD.md), at the root of the
 repository: what the file holds, each rule, and why the rule is there. In

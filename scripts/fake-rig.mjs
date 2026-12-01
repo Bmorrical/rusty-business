@@ -8,7 +8,9 @@
 // Each server lists one model, phi-4, and answers any chat with which port
 // it is. It loads nothing and reaches nothing. Stop it with Ctrl-C.
 
+import { realpathSync } from 'node:fs';
 import http from 'node:http';
+import { fileURLToPath } from 'node:url';
 
 const HOST = '127.0.0.1';
 const ports = process.argv.slice(2).map(Number);
@@ -50,7 +52,19 @@ export function serve(port, host = HOST, pause = 150) {
   return new Promise((resolve) => server.listen(port, host, () => resolve(server)));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+/**
+ * Whether node was told to run this file, from whatever folder it is in: a
+ * space, a "#", a link, or a drive letter in the path makes no difference.
+ */
+function launched() {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+}
+
+if (launched()) {
   for (const port of listening) {
     await serve(port);
     console.log(`fake rig model at http://${HOST}:${port}/v1`);

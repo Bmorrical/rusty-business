@@ -771,6 +771,9 @@ pub struct Boards {
     /// The encrypted database the boards are kept in, or `None` when they
     /// are kept as files in the folder.
     store: Option<Store>,
+    /// Why the boards are closed: their database is here and did not open.
+    /// Nothing is read or written while it is `Some`.
+    closed: Option<String>,
     /// One write at a time, so two saves never cross.
     writing: Mutex<()>,
 }
@@ -781,6 +784,7 @@ impl Boards {
         Boards {
             dir,
             store: None,
+            closed: None,
             writing: Mutex::new(()),
         }
     }
@@ -795,6 +799,7 @@ impl Boards {
         let boards = Boards {
             dir,
             store: Some(store),
+            closed: None,
             writing: Mutex::new(()),
         };
         boards.take_in()?;
@@ -803,10 +808,25 @@ impl Boards {
 
     /// The encrypted database, when the boards are kept in one. Falls back
     /// to the files when the system has no key store to give it a key, and
-    /// says why in `said`.
+    /// says why in `said`. Once the database is in the folder, the files are
+    /// what it was made from, not the boards: when it does not open, the
+    /// boards stay closed, and every read and write is refused with why.
     pub fn open(dir: PathBuf, keys: &dyn Keys, said: impl FnOnce(&str)) -> Self {
         match Self::kept(dir.clone(), keys) {
             Ok(boards) => boards,
+            Err(problem) if Self::found(&dir.join(crate::store::FILE)) => {
+                let why = format!(
+                    "{problem} The boards stay closed until their database in {} opens, and nothing is written to the files there in its place.",
+                    dir.display()
+                );
+                said(&why);
+                Boards {
+                    dir,
+                    store: None,
+                    closed: Some(why),
+                    writing: Mutex::new(()),
+                }
+            }
             Err(problem) => {
                 said(&format!(
                     "{problem} The boards are kept as files in {} instead.",
@@ -817,10 +837,19 @@ impl Boards {
         }
     }
 
+    /// Refuses, with why, while the boards are closed.
+    fn open_now(&self) -> Result<(), String> {
+        match &self.closed {
+            Some(why) => Err(why.clone()),
+            None => Ok(()),
+        }
+    }
+
     /// Copies every board the folder holds as a file into the database,
     /// when it has none of that kind under that id yet. The files are left
     /// as they are. A file that cannot be read is left, and not copied.
     fn take_in(&self) -> Result<usize, String> {
+        self.open_now()?;
         let Some(store) = &self.store else {
             return Ok(0);
         };
@@ -882,16 +911,18 @@ impl Boards {
     }
 
     /// The id of every board with this kind of thing kept, in order.
-    fn ids(&self, kind: Kind) -> Vec<String> {
-        match &self.store {
+    fn ids(&self, kind: Kind) -> Result<Vec<String>, String> {
+        self.open_now()?;
+        Ok(match &self.store {
             Some(store) => store.ids(kind).unwrap_or_default(),
             None => Self::files_in(&self.dir_of(kind)),
-        }
+        })
     }
 
     /// Whether this kind of thing is kept for a board.
     fn has(&self, kind: Kind, id: &str) -> Result<bool, String> {
         let path = self.path(kind, id)?;
+        self.open_now()?;
         match &self.store {
             Some(store) => Ok(store.get(kind, id)?.is_some()),
             None => Ok(Self::found(&path)),
@@ -909,6 +940,7 @@ impl Boards {
     /// The text kept for a board, which must be there.
     fn must(&self, kind: Kind, id: &str, what: &str) -> Result<String, String> {
         let path = self.path(kind, id)?;
+        self.open_now()?;
         let Some(store) = &self.store else {
             return Self::text(&path, what);
         };
@@ -925,6 +957,7 @@ impl Boards {
     /// holds the write lock.
     fn put(&self, kind: Kind, id: &str, text: &str, what: &str) -> Result<(), String> {
         let path = self.path(kind, id)?;
+        self.open_now()?;
         match &self.store {
             Some(store) => store.put(kind, id, text),
             None => write(&path, text, what),
@@ -951,6 +984,7 @@ impl Boards {
     }
 
     fn ready(&self) -> Result<(), String> {
+        self.open_now()?;
         if self.store.is_some() {
             return Ok(());
         }
@@ -1213,7 +1247,7 @@ impl Boards {
     }
 
     /// The id of every board that has a file, in order.
-    pub fn sources(&self) -> Vec<String> {
+    pub fn sources(&self) -> Result<Vec<String>, String> {
         self.ids(Kind::Source)
     }
 
@@ -1245,6 +1279,7 @@ impl Boards {
     /// replaces a board file of the same board, and nothing else: a file that
     /// holds anything other than this board is left as it is.
     pub fn send(&self, path: &Path, board: &Board) -> Result<(), String> {
+        self.open_now()?;
         let text = Self::json(board)?;
         let _one = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
         match Self::outside(path)? {
@@ -1302,7 +1337,7 @@ impl Boards {
         // is taken in, as at the start.
         self.take_in()?;
         let mut found = Vec::new();
-        for id in self.ids(Kind::Board) {
+        for id in self.ids(Kind::Board)? {
             let id = id.as_str();
             found.push(match self.read(id) {
                 Ok(board) => Summary {
@@ -2458,13 +2493,13 @@ mod tests {
     fn a_boards_file_is_remembered() {
         let (boards, dir) = scratch();
         assert_eq!(boards.source("sample").unwrap(), None);
-        assert!(boards.sources().is_empty());
+        assert!(boards.sources().unwrap().is_empty());
 
         let file = dir.join("shared").join("sample.json");
         boards.remember("sample", &file).unwrap();
         boards.remember("a-road", &dir.join("a-road.json")).unwrap();
         assert_eq!(boards.source("sample").unwrap(), Some(file));
-        assert_eq!(boards.sources(), ["a-road", "sample"]);
+        assert_eq!(boards.sources().unwrap(), ["a-road", "sample"]);
         let kept = dir.join("boards").join("sources").join("sample.json");
         let text = fs::read_to_string(&kept).unwrap();
         assert!(text.contains("\"format\": \"board source v1\""));
@@ -2728,7 +2763,7 @@ mod tests {
                 boards.source("sample").unwrap(),
                 Some(dir.join("elsewhere.json"))
             );
-            assert_eq!(boards.sources(), ["sample"]);
+            assert_eq!(boards.sources().unwrap(), ["sample"]);
             let list = boards.list().unwrap();
             assert_eq!(list.len(), 1);
             assert_eq!(list[0].id, "sample");
@@ -2858,6 +2893,78 @@ mod tests {
             boards.pull(sample()).unwrap();
             assert!(dir.join("boards").join("sample.json").is_file());
             assert!(!dir.join("boards").join(crate::store::FILE).exists());
+        }
+
+        /// Every way to read or write the boards, each said by name.
+        fn every_call(boards: &Boards, dir: &Path) -> Vec<(&'static str, Result<(), String>)> {
+            vec![
+                ("list", boards.list().map(drop)),
+                ("sources", boards.sources().map(drop)),
+                ("load", boards.load("sample").map(drop)),
+                ("local", boards.local("sample").map(drop)),
+                ("base", boards.base("sample").map(drop)),
+                ("source", boards.source("sample").map(drop)),
+                ("pull", boards.pull(sample()).map(drop)),
+                ("keep_base", boards.keep_base(&sample())),
+                ("note", boards.note("sample", 412, "Lost.").map(drop)),
+                (
+                    "remember",
+                    boards.remember("sample", &dir.join("there.json")),
+                ),
+                ("work", boards.work("sample", 412, "slice").map(drop)),
+                (
+                    "keep_work",
+                    boards
+                        .keep_work("sample", 412, "slice", Work::default())
+                        .map(drop),
+                ),
+                (
+                    "shift",
+                    boards
+                        .shift("sample", 412, "slice", |_| Ok(((), true)))
+                        .map(drop),
+                ),
+                ("sample", boards.sample().map(drop)),
+                ("send", boards.send(&dir.join("sent.json"), &sample())),
+            ]
+        }
+
+        /// The database is made, then opened with each wrong way in.
+        #[test]
+        fn a_database_that_will_not_open_keeps_the_boards_closed() {
+            let wrong: [(&str, Box<dyn Keys>); 3] = [
+                ("no key store", Box::new(NoKeys)),
+                ("no key", Box::new(TestKeys::default())),
+                (
+                    "the wrong key",
+                    Box::new(TestKeys(Mutex::new(Some(vec![7; 32])))),
+                ),
+            ];
+            for (how, keys) in wrong {
+                let (_, dir) = scratch();
+                let right = TestKeys::default();
+                everything(&Boards::kept(dir.join("boards"), &right).unwrap(), &dir);
+                let before = every_file(&dir);
+
+                let mut said = String::new();
+                let boards =
+                    Boards::open(dir.join("boards"), &*keys, |text| said = text.to_string());
+                assert!(boards.store.is_none(), "{how}");
+                assert!(
+                    said.ends_with(&format!(
+                        " The boards stay closed until their database in {} opens, and nothing is written to the files there in its place.",
+                        dir.join("boards").display()
+                    )),
+                    "{how}: {said}"
+                );
+                for (call, result) in every_call(&boards, &dir) {
+                    assert_eq!(result, Err(said.clone()), "{how}: {call} was not refused");
+                }
+                assert_eq!(every_file(&dir), before, "{how}: a file was written");
+
+                // The database is as it was, and opens again with its key.
+                has_everything(&Boards::kept(dir.join("boards"), &right).unwrap(), &dir);
+            }
         }
 
         #[test]
