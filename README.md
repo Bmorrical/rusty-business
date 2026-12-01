@@ -29,8 +29,9 @@
    `llama-server` once it is installed.
 2. [**Build it from source**](#build-it-from-source). One line clones it
    and builds the same app. It needs Apple's command line tools on a Mac,
-   Git Bash and Microsoft's C++ build tools on Windows, or WebKitGTK,
-   OpenSSL, and a C compiler on Linux. It fetches its own Rust and Node.
+   Git Bash, Microsoft's C++ build tools, and Strawberry Perl on Windows, or
+   WebKitGTK, OpenSSL, and a C compiler on Linux. It fetches its own Rust and
+   Node.
 3. [**Run it from localhost**](#run-it-from-localhost). The window loads
    its page from a server on your own computer and reloads it as you edit.
    It needs Rust, Node 20 or later, what building from source needs, and a
@@ -408,8 +409,8 @@ GitHub's Mac by the Release workflow after a green gate.
 
 ### On Windows
 
-In Git Bash on 64-bit Windows, with Microsoft's C++ build tools installed,
-this one line builds the installer:
+In Git Bash on 64-bit Windows, with Microsoft's C++ build tools and
+Strawberry Perl installed, this one line builds the installer:
 
 ```bash
 git clone https://github.com/Bmorrical/rusty-business.git && cd rusty-business && scripts/windows-app.sh
@@ -417,9 +418,11 @@ git clone https://github.com/Bmorrical/rusty-business.git && cd rusty-business &
 
 It fetches its own Rust and Node, each pinned by version and checksum, into
 `apps/desktop/src-tauri/target/windows`, which git ignores, and leaves the
-installer there. It changes no setting of the computer's. The Windows
-download is that installer, built on GitHub's Windows computer by the
-Release workflow after a green gate.
+installer there. It changes no setting of the computer's. Windows has no
+OpenSSL of its own, so the build makes one for the boards' encryption, and
+Strawberry Perl, in `C:\Strawberry`, sets that up. The Windows download is
+that installer, built on GitHub's Windows computer by the Release workflow
+after a green gate.
 
 ### On Linux
 

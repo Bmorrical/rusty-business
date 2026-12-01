@@ -36,6 +36,7 @@ No version went out as 0.1.0, 0.4.0, or 0.8.2.
 - The rig helper needs Docker with the NVIDIA container toolkit on the rig, and MIG slices made with `nvidia-smi` before a card in slices is sent.
 - What crosses between two installs is signed but not sealed, so pair them only on a network you trust.
 - A next-step model reads how much memory this computer has and how much space is free beside the models folder. Both are read here, and nothing about them leaves. A Mac gives a model three quarters of its memory.
+- Building the Windows installer from source takes Strawberry Perl, in `C:\Strawberry`, which sets up the build of the OpenSSL that encrypts the boards there.
 
 ## 0.8.5
 
