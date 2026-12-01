@@ -130,8 +130,8 @@ pub(crate) struct CatalogEntry {
     /// Lowercase text the engine's model id must contain.
     needle: &'static str,
     pub(crate) name: &'static str,
-    maker: &'static str,
-    license: &'static str,
+    pub(crate) maker: &'static str,
+    pub(crate) license: &'static str,
     pub(crate) context: u32,
     /// True for a model that reads pictures as well as words. It runs on the
     /// picture engine (`vision.rs`), never on the chat engine.
@@ -224,6 +224,95 @@ const CATALOG: &[CatalogEntry] = &[
     },
 ];
 
+/// The next-step models: ten bigger models for a computer with more memory,
+/// makers based in the United States first. Brad, 2026-12-01: "I want RB to
+/// add some \"next step\" models, in app it would show \"you are missing the
+/// following capabilities to run this\" and pick the next 10, us first but not
+/// exclusive". They are on the list like any other model, so one that is on
+/// the disk answers in a chat, and `nextsteps.rs` says what each needs.
+const NEXT_STEPS: &[CatalogEntry] = &[
+    CatalogEntry {
+        needle: "gpt-oss-120b",
+        name: "gpt-oss 120B",
+        maker: "OpenAI",
+        license: "Apache 2.0",
+        context: 131_072,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "llama-4-scout",
+        name: "Llama 4 Scout",
+        maker: "Meta",
+        license: "Llama 4 Community License",
+        context: 10_485_760,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "nemotron-3.5-bolt-74b",
+        name: "Nemotron 3.5 Bolt 74B",
+        maker: "NVIDIA",
+        license: "OpenMDW 1.1",
+        context: 262_144,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "nemotron-3.5-super-vl-120b",
+        name: "Nemotron 3.5 Super VL 120B",
+        maker: "NVIDIA",
+        license: "OpenMDW 1.1",
+        context: 1_048_576,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "inkling-2-mini",
+        name: "Inkling 2 Mini",
+        maker: "Thinking Machines Lab",
+        license: "Apache 2.0",
+        context: 1_048_576,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "hermes-4-70b",
+        name: "Hermes 4 70B",
+        maker: "Nous Research",
+        license: "Llama 3.1 Community License",
+        context: 131_072,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "qwen3.8-flash-next",
+        name: "Qwen3.8 Flash Next",
+        maker: "Alibaba",
+        license: "Qwen Community License 1.0",
+        context: 262_144,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "glm-4.5-air",
+        name: "GLM-4.5 Air",
+        maker: "Z.ai",
+        license: "MIT",
+        context: 131_072,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "devstral-2-123b",
+        name: "Devstral 2 123B",
+        maker: "Mistral AI",
+        license: "Modified MIT License",
+        context: 262_144,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "falcon-h1-34b",
+        name: "Falcon-H1 34B",
+        maker: "TII",
+        license: "Falcon LLM License",
+        context: 262_144,
+        pictures: false,
+    },
+];
+
 /// Where each maker on the list is based, which the page shows beside it and
 /// lets the person filter by. Brad, 2026-11-25: "put in the country of origin
 /// and it's filterable", so the "user can easily see what is us and what is
@@ -237,6 +326,9 @@ const COUNTRIES: &[(&str, &str)] = &[
     ("Alibaba", "China"),
     ("Z.ai", "China"),
     ("Mistral AI", "France"),
+    ("Thinking Machines Lab", "United States"),
+    ("Nous Research", "United States"),
+    ("TII", "United Arab Emirates"),
 ];
 
 /// Where a maker on the list is based, or nothing for a maker not on it.
@@ -247,10 +339,25 @@ pub fn country_of(maker: &str) -> Option<&'static str> {
         .map(|(_, country)| *country)
 }
 
+/// Every model on the list: the first models, then the next-step models.
+fn entries() -> impl Iterator<Item = &'static CatalogEntry> {
+    CATALOG.iter().chain(NEXT_STEPS)
+}
+
+/// The next-step models, in the list's order.
+pub(crate) fn next_steps() -> &'static [CatalogEntry] {
+    NEXT_STEPS
+}
+
+/// True for a next-step model, by its name on the list.
+pub fn is_next_step(name: &str) -> bool {
+    NEXT_STEPS.iter().any(|entry| entry.name == name)
+}
+
 /// The makers on the list, in the list's order, each once.
 pub fn makers() -> Vec<&'static str> {
     let mut makers: Vec<&'static str> = Vec::new();
-    for entry in CATALOG {
+    for entry in entries() {
         if !makers.contains(&entry.maker) {
             makers.push(entry.maker);
         }
@@ -260,8 +367,7 @@ pub fn makers() -> Vec<&'static str> {
 
 /// A maker's models on the list, each with its license.
 pub fn models_by(maker: &str) -> Vec<(&'static str, &'static str)> {
-    CATALOG
-        .iter()
+    entries()
         .filter(|entry| entry.maker == maker)
         .map(|entry| (entry.name, entry.license))
         .collect()
@@ -269,8 +375,7 @@ pub fn models_by(maker: &str) -> Vec<(&'static str, &'static str)> {
 
 /// The license of a model on the list, by its name.
 pub fn license_of(name: &str) -> Option<&'static str> {
-    CATALOG
-        .iter()
+    entries()
         .find(|entry| entry.name == name)
         .map(|entry| entry.license)
 }
@@ -291,20 +396,18 @@ pub fn reads_pictures(id: &str) -> bool {
 
 /// True when the model, by its name on the list, reads pictures.
 pub fn reads_pictures_by_name(name: &str) -> bool {
-    CATALOG
-        .iter()
-        .any(|entry| entry.name == name && entry.pictures)
+    entries().any(|entry| entry.name == name && entry.pictures)
 }
 
 pub(crate) fn catalog_entry(id: &str) -> Option<&'static CatalogEntry> {
     let lower = id.to_lowercase();
-    CATALOG.iter().find(|entry| lower.contains(entry.needle))
+    entries().find(|entry| lower.contains(entry.needle))
 }
 
 /// The engine's models that are on the list, in the list's order.
 pub fn allowed_models(ids: &[String]) -> Vec<ModelInfo> {
     let mut found = Vec::new();
-    for entry in CATALOG {
+    for entry in entries() {
         for id in ids {
             if id.to_lowercase().contains(entry.needle)
                 && !found.iter().any(|model: &ModelInfo| &model.id == id)
@@ -1425,17 +1528,30 @@ mod tests {
                 "Meta",
                 "Alibaba",
                 "Z.ai",
-                "Mistral AI"
+                "Mistral AI",
+                "Thinking Machines Lab",
+                "Nous Research",
+                "TII"
             ]
         );
         assert_eq!(
             models_by("Microsoft"),
             [("Phi-4", "MIT"), ("Phi-3.5 Vision", "MIT")]
         );
-        assert_eq!(models_by("OpenAI"), [("gpt-oss 20B", "Apache 2.0")]);
+        assert_eq!(
+            models_by("OpenAI"),
+            [
+                ("gpt-oss 20B", "Apache 2.0"),
+                ("gpt-oss 120B", "Apache 2.0")
+            ]
+        );
         assert_eq!(
             models_by("NVIDIA"),
-            [("Nemotron 3.5 Lightning", "OpenMDW 1.1")]
+            [
+                ("Nemotron 3.5 Lightning", "OpenMDW 1.1"),
+                ("Nemotron 3.5 Bolt 74B", "OpenMDW 1.1"),
+                ("Nemotron 3.5 Super VL 120B", "OpenMDW 1.1")
+            ]
         );
         assert_eq!(
             models_by("Google"),
@@ -1443,11 +1559,38 @@ mod tests {
         );
         assert_eq!(
             models_by("Meta"),
-            [("Llama 3.1 8B", "Llama 3.1 Community License")]
+            [
+                ("Llama 3.1 8B", "Llama 3.1 Community License"),
+                ("Llama 4 Scout", "Llama 4 Community License")
+            ]
         );
-        assert_eq!(models_by("Alibaba"), [("Qwen3.8 27B", "Apache 2.0")]);
-        assert_eq!(models_by("Z.ai"), [("GLM-4.7 Flash", "MIT")]);
-        assert_eq!(models_by("Mistral AI"), [("Ministral 3 14B", "Apache 2.0")]);
+        assert_eq!(
+            models_by("Alibaba"),
+            [
+                ("Qwen3.8 27B", "Apache 2.0"),
+                ("Qwen3.8 Flash Next", "Qwen Community License 1.0")
+            ]
+        );
+        assert_eq!(
+            models_by("Z.ai"),
+            [("GLM-4.7 Flash", "MIT"), ("GLM-4.5 Air", "MIT")]
+        );
+        assert_eq!(
+            models_by("Mistral AI"),
+            [
+                ("Ministral 3 14B", "Apache 2.0"),
+                ("Devstral 2 123B", "Modified MIT License")
+            ]
+        );
+        assert_eq!(
+            models_by("Thinking Machines Lab"),
+            [("Inkling 2 Mini", "Apache 2.0")]
+        );
+        assert_eq!(
+            models_by("Nous Research"),
+            [("Hermes 4 70B", "Llama 3.1 Community License")]
+        );
+        assert_eq!(models_by("TII"), [("Falcon-H1 34B", "Falcon LLM License")]);
         assert_eq!(models_by("Acme"), []);
         assert_eq!(license_of("Gemma 4 26B"), Some("Apache 2.0"));
         assert_eq!(license_of("Gemma 3 27B"), None);
@@ -1467,9 +1610,18 @@ mod tests {
         }
         let named: Vec<&str> = COUNTRIES.iter().map(|(maker, _)| *maker).collect();
         assert_eq!(named, makers(), "each maker on the list once, and no other");
-        for maker in ["Microsoft", "OpenAI", "NVIDIA", "Google", "Meta"] {
+        for maker in [
+            "Microsoft",
+            "OpenAI",
+            "NVIDIA",
+            "Google",
+            "Meta",
+            "Thinking Machines Lab",
+            "Nous Research",
+        ] {
             assert_eq!(country_of(maker), Some("United States"), "{maker}");
         }
+        assert_eq!(country_of("TII"), Some("United Arab Emirates"));
         assert_eq!(country_of("Alibaba"), Some("China"));
         assert_eq!(country_of("Z.ai"), Some("China"));
         assert_eq!(country_of("Mistral AI"), Some("France"));

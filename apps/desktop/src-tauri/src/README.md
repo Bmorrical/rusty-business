@@ -13,6 +13,7 @@ The desktop app's Rust code.
 | `vision.rs`   | The picture engine: `mlx_vlm.server` on a Mac, on its own loopback port, for a model that reads pictures. A picture is refused for an outside engine and for a model that cannot read it |
 | `downloads.rs` | The models' download: on a first run, brings the model picked from Hugging Face into the models folder the engine reads |
 | `makers.rs`   | The model makers picked: Microsoft until the person picks others, and always one |
+| `nextsteps.rs` | The next-step models: ten bigger models, makers in the United States first, each with what this computer is missing to run it, its memory, its free disk space, a copy for its engine, or a newer engine, and an Install only when nothing is |
 | `deactivated.rs` | The models switched off: left out of questions, grading, and comparisons, with their files kept |
 | `uninstall.rs` | Uninstall: moves a model's folder or file to the Trash, never deletes |
 | `outside.rs`  | The engines outside this computer, Grok, GPT, Claude, and Gemini: keeps the path to each of the person's keys, never a key, and asks xAI's, OpenAI's, Anthropic's, or Google's API through the gate |

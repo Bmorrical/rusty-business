@@ -15,6 +15,7 @@ import {
   canRemove,
   chatModels,
   countryChoices,
+  firstRunMakers,
   checkedLine,
   chipDetail,
   dayLabel,
@@ -57,6 +58,7 @@ import {
   memoryRequest,
   meterLine,
   modelLine,
+  nextStepLine,
   moreLine,
   namesLine,
   onDiskLine,
@@ -238,6 +240,8 @@ const rulesBusy = ref(false);
 const rulesNote = ref("");
 let courierTimer = 0;
 const makers = ref([]);
+// The ten next-step models, with what this computer is missing to run each.
+const nextSteps = ref([]);
 // Which makers show, by where they are based: "all", "us", "not-us", or one
 // country. It is the same filter in Settings and on the first run.
 const countryShown = ref("all");
@@ -469,7 +473,10 @@ const displayMakers = computed(() => {
 });
 const countries = computed(() => countryChoices(makers.value));
 const shownMakers = computed(() => makersIn(displayMakers.value, countryShown.value));
-const pickMakers = computed(() => makersIn(makers.value, countryShown.value));
+// A next step is never a first download, so the first run leaves out makers
+// whose only models are next steps.
+const firstRunCountries = computed(() => countryChoices(firstRunMakers(makers.value)));
+const pickMakers = computed(() => makersIn(firstRunMakers(makers.value), countryShown.value));
 const shownOffers = computed(() => offersIn(offers.value, makers.value, countryShown.value));
 // The models that read pictures, with their maker, for the Pictures tab. They
 // show under Chat too, since they answer words as well.
@@ -1017,6 +1024,21 @@ function removeOutside(id) {
 async function readMakers() {
   try {
     makers.value = await invoke("makers_status");
+  } catch (error) {
+    makersNote.value = String(error);
+  }
+  await readNextSteps();
+}
+
+/**
+ * Brad, 2026-12-01: "in app it would show "you are missing the following
+ * capabilities to run this"". Rust reads this computer's memory and free
+ * space, and says for each next-step model what is missing. Nothing leaves
+ * the computer.
+ */
+async function readNextSteps() {
+  try {
+    nextSteps.value = await invoke("next_step_models");
   } catch (error) {
     makersNote.value = String(error);
   }
@@ -3592,6 +3614,52 @@ onBeforeUnmount(() => {
             <p v-if="modelNote" class="small" role="alert">{{ modelNote }}</p>
             <p v-if="stoppedNote" class="quiet small">{{ stoppedNote }}</p>
 
+            <h3 class="gap-above">Next-step models</h3>
+            <p class="quiet">
+              Ten bigger models, makers in the United States first. Each one says what this computer is missing to run
+              it. When nothing is missing, Install downloads it like any other model.
+            </p>
+            <p v-if="lanEngine" class="quiet">
+              What is missing is checked on this computer. The LAN server installs the models under Model makers.
+            </p>
+            <ul class="maker-models" aria-label="Next-step models">
+              <li v-for="next in nextSteps" :key="next.name" class="offer">
+                <div class="offer-text">
+                  <span class="offer-name">
+                    {{ next.name }}
+                    <span v-if="next.country" class="tag small">{{ next.country }}</span>
+                  </span>
+                  <span class="quiet small">{{ nextStepLine(next) }}</span>
+                  <template v-if="next.missing.length">
+                    <span class="small missing-lead">You are missing the following capabilities to run this:</span>
+                    <ul class="missing small" :aria-label="`What ${next.name} needs`">
+                      <li v-for="item in next.missing" :key="item">{{ item }}</li>
+                    </ul>
+                  </template>
+                </div>
+                <template v-if="next.offer && downloading === next.offer.id">
+                  <span class="offer-progress">
+                    <progress
+                      :value="progress?.total ? downloaded(progress) : undefined"
+                      max="1"
+                      :aria-label="`How much of ${next.name} has downloaded`"
+                    ></progress>
+                    <span class="quiet small">{{ stopping ? "Stopping..." : progress?.total ? downloadLine(progress) : "Waiting…" }}</span>
+                  </span>
+                  <button type="button" :disabled="stopping" @click="cancelDownload">Cancel</button>
+                </template>
+                <button
+                  v-else-if="next.offer && !lanEngine"
+                  type="button"
+                  :aria-label="`Install ${next.name}`"
+                  :disabled="makersLocked || !canDownload"
+                  @click="install(next.maker, next.offer)"
+                >
+                  Install
+                </button>
+              </li>
+            </ul>
+
             <h3 class="gap-above">Outside models</h3>
             <p class="quiet">A model switched off stays with its maker, and is left out here the same way.</p>
             <ul v-if="outsideListed.length" class="maker-models" aria-label="Outside models">
@@ -3765,9 +3833,9 @@ onBeforeUnmount(() => {
               llama-server at {{ engineAddress }} downloads the GGUF from Hugging Face when you press Download.
             </p>
             <p v-else class="quiet">Each one is a single download from Hugging Face. Nothing downloads until you press Download.</p>
-            <fieldset v-if="countries.length" class="makers-pick countries">
+            <fieldset v-if="firstRunCountries.length" class="makers-pick countries">
               <legend class="quiet small">Where the maker is based</legend>
-              <label v-for="choice in countries" :key="choice.key" class="maker-check">
+              <label v-for="choice in firstRunCountries" :key="choice.key" class="maker-check">
                 <input v-model="countryShown" type="radio" name="country-first-run" :value="choice.key" />
                 {{ choice.label }}
               </label>
@@ -5110,6 +5178,17 @@ button.switch {
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--faint);
+}
+
+.missing-lead {
+  margin-top: 0.35rem;
+}
+
+.missing {
+  margin: 0.2rem 0 0;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.15rem;
 }
 
 .offer-progress {

@@ -124,6 +124,7 @@ impl Makers {
                             .map(|model| model.id.clone())
                             .collect(),
                         offer: offers.iter().find(|offer| offer.name == name).cloned(),
+                        next_step: engine::is_next_step(name),
                     })
                     .collect(),
             })
@@ -155,6 +156,9 @@ pub struct Listed {
     pub on_disk: bool,
     pub ids: Vec<String>,
     pub offer: Option<Offer>,
+    /// True for a next-step model (`nextsteps.rs`): Settings shows what this
+    /// computer is missing to run it, under Next-step models.
+    pub next_step: bool,
 }
 
 /// Every maker on the app's list, and which are picked.
@@ -365,7 +369,10 @@ mod tests {
                 ("Meta", false),
                 ("Alibaba", false),
                 ("Z.ai", false),
-                ("Mistral AI", false)
+                ("Mistral AI", false),
+                ("Thinking Machines Lab", false),
+                ("Nous Research", false),
+                ("TII", false)
             ]
         );
         let countries: Vec<&str> = status.iter().map(|maker| maker.country.as_str()).collect();
@@ -379,7 +386,10 @@ mod tests {
                 "United States",
                 "China",
                 "China",
-                "France"
+                "France",
+                "United States",
+                "United States",
+                "United Arab Emirates"
             ]
         );
         let microsoft = &status[0].models[0];
@@ -406,8 +416,17 @@ mod tests {
         assert!(google.ids.is_empty());
         assert_eq!(
             serde_json::to_value(&status[4]).unwrap(),
-            serde_json::json!({ "name": "Meta", "country": "United States", "picked": false, "models": [{ "name": "Llama 3.1 8B", "license": "Llama 3.1 Community License", "onDisk": false, "ids": [], "offer": null, "pictures": false }] })
+            serde_json::json!({ "name": "Meta", "country": "United States", "picked": false, "models": [
+                { "name": "Llama 3.1 8B", "license": "Llama 3.1 Community License", "onDisk": false, "ids": [], "offer": null, "pictures": false, "nextStep": false },
+                { "name": "Llama 4 Scout", "license": "Llama 4 Community License", "onDisk": false, "ids": [], "offer": null, "pictures": false, "nextStep": true }
+            ] })
         );
+        // A next-step model is listed with its maker, and installs from Next-step
+        // models, where the app says what this computer is missing to run it.
+        let tii = status.iter().find(|maker| maker.name == "TII").unwrap();
+        assert_eq!(tii.models.len(), 1);
+        assert!(tii.models[0].next_step);
+        assert_eq!(tii.models[0].offer, None);
         fs::remove_dir_all(&place).unwrap();
     }
 }

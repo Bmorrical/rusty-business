@@ -10,6 +10,7 @@ mod handshake;
 mod installs;
 mod makers;
 mod models;
+mod nextsteps;
 mod outside;
 mod picture;
 mod projects;
@@ -145,6 +146,7 @@ pub fn run() {
             stack::start_stack,
             downloads::download_model,
             downloads::stop_download,
+            nextsteps::next_step_models,
             board::list_boards,
             board::load_board,
             board::open_sample_board,

@@ -16,6 +16,8 @@ import {
   downloaded,
   downloadLine,
   firstRunOffers,
+  firstRunMakers,
+  nextStepLine,
   modelShelf,
   changeLines,
   parseToolCall,
@@ -705,6 +707,25 @@ test("each model in Settings gives its license, and its size or that it is here"
     listedLine({ name: "Llama 3.1 8B", license: "Llama 3.1 Community License", onDisk: false, offer: null }),
     "Llama 3.1 Community License · no download for this computer",
   );
+});
+
+test("a next-step model points to Next-step models, and the first run leaves it out", () => {
+  // Brad, 2026-12-01: "I want RB to add some "next step" models, in app it
+  // would show "you are missing the following capabilities to run this" and
+  // pick the next 10, us first but not exclusive".
+  const scout = { name: "Llama 4 Scout", license: "Llama 4 Community License", onDisk: false, offer: null, nextStep: true };
+  assert.equal(listedLine(scout), "Llama 4 Community License · a next step, under Next-step models");
+  // On the disk, it reads like any other model.
+  assert.equal(listedLine({ ...scout, onDisk: true }), "Llama 4 Community License · on this computer");
+  const meta = { name: "Meta", models: [{ name: "Llama 3.1 8B", nextStep: false }, scout] };
+  const tii = { name: "TII", models: [{ name: "Falcon-H1 34B", nextStep: true }] };
+  assert.deepEqual(firstRunMakers([meta, tii]), [meta]);
+  assert.deepEqual(firstRunMakers(undefined), []);
+  const next = { name: "gpt-oss 120B", maker: "OpenAI", license: "Apache 2.0", bytes: 63_387_346_208, onDisk: false };
+  assert.equal(nextStepLine(next), "OpenAI · Apache 2.0 · 63.4 GB");
+  assert.equal(nextStepLine({ ...next, onDisk: true }), "OpenAI · Apache 2.0 · 63.4 GB · on this computer");
+  // No copy for this computer's engine: no size.
+  assert.equal(nextStepLine({ ...next, bytes: null }), "OpenAI · Apache 2.0");
 });
 
 test("each model on the Installers page says the same, and when it waits for its maker", () => {

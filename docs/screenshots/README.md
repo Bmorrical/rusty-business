@@ -1,6 +1,6 @@
 # Screenshots
 
-Nine pictures of the chat window. Each is 1,840 pixels wide, taken from a
+Ten pictures of the chat window. Each is 1,840 pixels wide, taken from a
 window 920 points wide, so the words are large enough to read. Select a
 picture to open it full size.
 
@@ -32,7 +32,7 @@ the fullest of the three windows, and names its model.
 
 ## A new chat
 
-[![A new chat in the light theme: 'Ask anything.' in the middle, Phi-4 picked among the models at the top, the engine line reading MLX on 127.0.0.1:8080, the stack line reading Stack on 127.0.0.1:4700, and the outbound gate off at the foot of the window](new-chat.png)](new-chat.png?raw=true)
+[![A new chat in the light theme: a greeting in the middle with four ideas to start from, Phi-4 picked among the models at the top, and at the foot of the side bar a green dot each for MLX and the stack, with the WAN gate, the LAN gate, and the courier breaker off](new-chat.png)](new-chat.png?raw=true)
 
 What the app shows before the first question. The app follows the system's
 light or dark setting; this is light.
@@ -63,7 +63,7 @@ Settings.
 
 ## Every maker's models
 
-[![Settings, Models, in the dark theme: the filter by where the maker is based, set to Everywhere, with United States, Not the United States, China, and France beside it, then each maker with its country, Microsoft's Phi-4, OpenAI's gpt-oss 20B, and NVIDIA's Nemotron 3.5 Lightning on this computer, each with its switch on and an Uninstall button, Microsoft's Phi-3.5 Vision marked Reads pictures, and Google, in the United States, with an Add button](installers.png)](installers.png?raw=true)
+[![Settings, Models, in the dark theme: the filter by where the maker is based, set to Everywhere, with United States, Not the United States, China, France, and United Arab Emirates beside it, then each maker with its country, Microsoft's Phi-4, OpenAI's gpt-oss 20B, and NVIDIA's Nemotron 3.5 Lightning on this computer, each with its switch on and an Uninstall button, Microsoft's Phi-3.5 Vision marked Reads pictures, and OpenAI's gpt-oss 120B marked a next step, under Next-step models](installers.png)](installers.png?raw=true)
 
 Settings lists under Models every model on the app's list, from every
 maker, with where the maker is based, its license, and its download size,
@@ -73,7 +73,9 @@ those outside it, or one country. Installers, a group of tabs in Settings,
 holds Pictures, Picture check, and Outside engines. Install downloads one, once the outbound gate is on, then
 adds its maker so the model shows at the top of the window. Here the gate is
 off, so Install waits. A model already on this computer whose maker is not
-added has a Show button instead. Grok, GPT, Claude, and Gemini are added on the
+added has a Show button instead. A model bigger than most computers can run,
+like gpt-oss 120B, is marked a next step, and Next-step models, further down,
+says what it needs. Grok, GPT, Claude, and Gemini are added on the
 Outside engines tab, each on its own card.
 
 ## Models that read pictures
@@ -88,7 +90,7 @@ these models need a Mac, and a picture never goes to an outside engine.
 
 ## Settings: the models, and their makers
 
-[![Settings, Models, in the light theme: the filter by where the maker is based, set to Everywhere, then Microsoft, OpenAI, and NVIDIA, each marked United States, with Phi-4, gpt-oss 20B, and Nemotron 3.5 Lightning on this computer, each with its switch on and an Uninstall button, and Microsoft's Phi-3.5 Vision at 2.3 GB](settings.png)](settings.png?raw=true)
+[![Settings, Models, in the light theme: the filter by where the maker is based, set to Everywhere, with United Arab Emirates among the countries, then Microsoft, OpenAI, and NVIDIA, each marked United States, with Phi-4, gpt-oss 20B, and Nemotron 3.5 Lightning on this computer, each with its switch on and an Uninstall button, Microsoft's Phi-3.5 Vision at 2.3 GB, and OpenAI's gpt-oss 120B marked a next step](settings.png)](settings.png?raw=true)
 
 Settings, opened from the foot of the window, lists under Models every maker
 on the app's list, with where it is based, and its models. Add and Remove pick a maker with one click. Here the
@@ -97,6 +99,21 @@ picks them before you do. Removing one hides its models and deletes nothing,
 and saved chats still name them. Each model on this computer has a switch:
 switched off, it is left out of questions, grading, and comparisons, and its
 files stay. Uninstall asks first, then moves the model to the Trash.
+
+## Next-step models
+
+[![Settings, Models, in the dark theme, on Next-step models: ten bigger models, makers in the United States first, OpenAI's gpt-oss 120B at 63.4 GB under 'You are missing the following capabilities to run this:' with the memory it needs and the memory this Mac can give, Meta's Llama 4 Scout at 61.1 GB with an Install button that waits for the outbound gate, and NVIDIA's Nemotron 3.5 Bolt 74B missing a copy for this computer's engine](next-steps.png)](next-steps.png?raw=true)
+
+Further down Models in Settings, Next-step models lists ten bigger models,
+makers in the United States first. Each one checks this computer, and under
+"You are missing the following capabilities to run this:" names what it
+lacks: more memory than this computer can give a model, more free disk
+space, a copy made for this computer's engine, or a newer engine than the one
+the app is checked with. When nothing is missing, Install downloads it like
+any other model, once the outbound gate is on. Here the page is told what a
+Mac with 96 GB is told: gpt-oss 120B needs more memory than it can give,
+Llama 4 Scout can install, and no one has published the Nemotron 3.5 models
+for MLX. The memory is read on this computer, and nothing about it leaves.
 
 ## How these were made
 
@@ -118,7 +135,10 @@ These are pictures of the app's page, not captures of the app's window:
   and replies the three models there gave, recorded once. One of the chats
   puts the same question to all three. Each picture picks
   makers as the app does before you pick any: Microsoft, and the maker of
-  each model already on the computer. The words, token counts, and speeds
+  each model already on the computer. Next-step models are answered from
+  [next-steps.json](next-steps.json), what the app tells a Mac with 96 GB
+  about each of the ten, and a Rust test checks the app still says exactly
+  that. The words, token counts, and speeds
   are real. Nothing is sent to a model while the pictures are made, and no
   engine is started: in the pictures of no engine and of the first run, the
   page is told why the app did not start one. For the first run, it is also
@@ -151,4 +171,6 @@ nowhere else.
 | `installers.png` | Settings, Models, in the dark theme, with every maker's models and where each is based |
 | `pictures.png`   | Pictures, under Installers in Settings, with the models that read pictures |
 | `settings.png`   | Settings, Models, with a switch and Uninstall for each model   |
+| `next-steps.png` | Settings, Models, on Next-step models, with what this computer is missing for each |
 | `chats.json`     | What the pictures are made from: the engine's report, the models offered, and five recorded chats |
+| `next-steps.json` | What the next-step models say on a Mac with 96 GB, kept as the app says it by a Rust test |

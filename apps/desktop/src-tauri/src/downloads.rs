@@ -39,7 +39,7 @@ use tauri::ipc::Channel;
 use tokio::sync::watch;
 
 use crate::gate::{Gate, LanGate};
-use crate::{engine, models, remote};
+use crate::{engine, models, nextsteps, remote};
 
 /// Where the app downloads from.
 const SOURCE: &str = "https://huggingface.co";
@@ -52,7 +52,7 @@ const HOSTS: [&str; 2] = ["huggingface.co", "hf.co"];
 const MOST_HOPS: usize = 5;
 
 /// Room left on the disk after a download, so a download never fills it.
-const ROOM: u64 = 2_000_000_000;
+pub(crate) const ROOM: u64 = 2_000_000_000;
 
 /// How often the page is told how far a download has come.
 const EVERY: Duration = Duration::from_millis(250);
@@ -108,6 +108,26 @@ static GGUF_PINNED: LazyLock<Vec<Pinned>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../pinned-gguf-models.json")).unwrap_or_default()
 });
 
+/// The next-step models (`nextsteps.rs`) the app can download on a Mac. They
+/// are never offered as a first model, and a download of one asks first
+/// whether this computer has what it takes to run it.
+static NEXT_PINNED: LazyLock<Vec<Pinned>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../next-step-models.json")).unwrap_or_default()
+});
+
+/// The next-step models as GGUF files, for Windows and Linux.
+static NEXT_GGUF_PINNED: LazyLock<Vec<Pinned>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../next-step-gguf-models.json")).unwrap_or_default()
+});
+
+/// The next-step models for the engine that reads models laid out this way.
+pub(crate) fn next_pins_for(layout: models::Layout) -> &'static [Pinned] {
+    match layout {
+        models::Layout::Hub => &NEXT_PINNED,
+        models::Layout::Gguf => &NEXT_GGUF_PINNED,
+    }
+}
+
 /// The list for this system's engine.
 fn pins_here() -> &'static [Pinned] {
     pins_for(models::Layout::here())
@@ -123,7 +143,7 @@ fn pins_for(layout: models::Layout) -> &'static [Pinned] {
 
 /// True when a pin can be used as it is: an id with one slash, a revision that
 /// is a whole commit, and plain file names, each with its size and SHA-256.
-fn usable(pin: &Pinned) -> bool {
+pub(crate) fn usable(pin: &Pinned) -> bool {
     let hex_of = |text: &str, length: usize| {
         text.len() == length
             && text
@@ -317,7 +337,7 @@ pub fn sentence(why: Why, name: &str, needed: u64) -> String {
     }
 }
 
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9)
 }
 
@@ -379,7 +399,7 @@ fn same_disk(_: &Path, _: &Path) -> bool {
 /// `folder`.
 #[cfg(unix)]
 #[allow(clippy::unnecessary_cast)] // The two fields are different types on different systems.
-fn free_bytes(folder: &Path) -> Option<u64> {
+pub(crate) fn free_bytes(folder: &Path) -> Option<u64> {
     use std::ffi::CString;
     use std::mem::MaybeUninit;
     use std::os::unix::ffi::OsStrExt;
@@ -396,7 +416,7 @@ fn free_bytes(folder: &Path) -> Option<u64> {
 }
 
 #[cfg(not(unix))]
-fn free_bytes(_: &Path) -> Option<u64> {
+pub(crate) fn free_bytes(_: &Path) -> Option<u64> {
     None
 }
 
@@ -765,6 +785,11 @@ impl Downloads {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The app's own folder for downloads still being put together.
+    pub(crate) fn staging(&self) -> &Path {
+        &self.staging
+    }
+
     /// True while a download is running.
     pub fn running(&self) -> bool {
         self.slot().is_some()
@@ -1051,17 +1076,18 @@ pub async fn download_model(
     let client = client(&gate)?;
     let open = move |url: String| open_url(client.clone(), url);
     let layout = models::Layout::here();
-    let done = download_through(
-        &downloads,
-        &gate,
-        &id,
-        pins_here(),
-        layout,
-        hub,
-        open,
-        report,
-    )
-    .await?;
+    // A next-step model downloads only when this computer has what it takes
+    // to run it: the page offers Install only then, and this asks again.
+    let pins = if engine::is_next_step(&name_of(&id)) {
+        let computer = nextsteps::this_computer(downloads.staging());
+        if let Some(why) = nextsteps::refusal(&id, &computer) {
+            return Err(why);
+        }
+        next_pins_for(layout)
+    } else {
+        pins_here()
+    };
+    let done = download_through(&downloads, &gate, &id, pins, layout, hub, open, report).await?;
     if reloads_after(layout, &done) {
         engine::reload_models(&base).await;
     }

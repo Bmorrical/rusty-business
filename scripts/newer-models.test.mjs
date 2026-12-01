@@ -49,12 +49,18 @@ function flat(text) {
   return text.replace(/\n\s*(?:\/\/[!/]?|\*)?\s*/g, ' ').replace(/\s+/g, ' ');
 }
 
-/** The makers on the list in engine.rs, once each, in the list's order. */
+/** The makers on the list in engine.rs, once each, in the list's order: its
+ * models first, then its next-step models. */
 function listed() {
   const engine = read(ENGINE);
-  const start = engine.indexOf('const CATALOG');
-  const catalog = engine.slice(start, engine.indexOf('\n];', start));
-  return [...new Set([...catalog.matchAll(/maker: "([^"]+)"/g)].map((found) => found[1]))];
+  const makers = [];
+  for (const list of ['const CATALOG', 'const NEXT_STEPS']) {
+    const start = engine.indexOf(list);
+    assert.ok(start >= 0, `${ENGINE} has lost ${list}`);
+    const entries = engine.slice(start, engine.indexOf('\n];', start));
+    makers.push(...[...entries.matchAll(/maker: "([^"]+)"/g)].map((found) => found[1]));
+  }
+  return [...new Set(makers)];
 }
 
 /** Where engine.rs says each maker is based, in its order. */
@@ -114,13 +120,14 @@ test('the page shows where each maker is based, and filters by it, in Settings a
   assert.ok(app.includes('const countryShown = ref("all");'), 'the page starts filtered, so a maker is hidden before the person picks');
   assert.ok(app.includes('const countries = computed(() => countryChoices(makers.value));'), 'the filter no longer comes from the makers');
   assert.ok(app.includes('const shownMakers = computed(() => makersIn(displayMakers.value, countryShown.value));'), 'Settings no longer filters its makers');
-  assert.ok(app.includes('const pickMakers = computed(() => makersIn(makers.value, countryShown.value));'), 'the first run no longer filters its makers');
+  assert.ok(app.includes('const pickMakers = computed(() => makersIn(firstRunMakers(makers.value), countryShown.value));'), 'the first run no longer filters its makers');
+  assert.ok(app.includes('const firstRunCountries = computed(() => countryChoices(firstRunMakers(makers.value)));'), "the first run's filter no longer comes from its makers");
   assert.ok(app.includes('const shownOffers = computed(() => offersIn(offers.value, makers.value, countryShown.value));'), 'the first run no longer filters its downloads');
-  for (const name of ['country-settings', 'country-first-run']) {
+  for (const [name, choices] of [['country-settings', 'countries'], ['country-first-run', 'firstRunCountries']]) {
     const at = app.indexOf(`name="${name}"`);
     assert.ok(at >= 0, `the page has lost the filter ${name}`);
     const box = app.slice(app.lastIndexOf('<fieldset', at), app.indexOf('</fieldset>', at));
-    assert.ok(box.includes('v-if="countries.length"'), `${name} shows with nothing to filter`);
+    assert.ok(box.includes(`v-if="${choices}.length"`), `${name} shows with nothing to filter`);
     assert.ok(box.includes('Where the maker is based'), `${name} no longer says what it filters`);
     assert.ok(box.includes('<input v-model="countryShown" type="radio"'), `${name} is no longer one choice of the filter`);
   }

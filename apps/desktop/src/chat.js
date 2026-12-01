@@ -877,8 +877,26 @@ export function offersIn(offers, makers, key) {
 export function listedLine(model) {
   if (model.onDisk && model.unseen) return `${model.license} · on this computer, not listed by the engine`;
   if (model.onDisk) return `${model.license} · ${model.remote ? "on the LAN server" : "on this computer"}`;
+  if (model.nextStep) return `${model.license} · a next step, under Next-step models`;
   if (model.offer) return `${model.license} · ${model.remote ? "about " : ""}${formatSize(model.offer.bytes)}`;
   return `${model.license} · no download for this computer`;
+}
+
+// Brad, 2026-12-01: "I want RB to add some "next step" models, in app it
+// would show "you are missing the following capabilities to run this" and pick
+// the next 10, us first but not exclusive". Rust lists the ten, with what this
+// computer is missing to run each; a next step is never a first download.
+
+/** The makers the first run offers to show: those with a first model. */
+export function firstRunMakers(makers) {
+  return (makers ?? []).filter((maker) => (maker.models ?? []).some((entry) => !entry.nextStep));
+}
+
+/** Under a next-step model: "OpenAI · Apache 2.0 · 63.4 GB", and whether it is here. */
+export function nextStepLine(next) {
+  const size = next.bytes ? ` · ${formatSize(next.bytes)}` : "";
+  const place = next.onDisk ? " · on this computer" : "";
+  return `${next.maker} · ${next.license}${size}${place}`;
 }
 
 /**

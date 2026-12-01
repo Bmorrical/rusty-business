@@ -197,6 +197,13 @@ page (Vue)  --IPC-->  Rust  --HTTP, loopback-->  on-device engine
   always keeps one, and starts with Microsoft and the maker of any model
   already on this computer. The models shown, on the disk, and offered for
   download are only those of the makers picked.
+- [src-tauri/src/nextsteps.rs](src-tauri/src/nextsteps.rs), the next-step
+  models: ten bigger models, makers in the United States first. For each,
+  it says what this computer is missing to run it: memory, free disk
+  space, a copy made for its engine, or a newer engine than the one the
+  app is checked with. It reads the memory and the free space here, and
+  sends nothing. Install is offered only when nothing is missing, and the
+  download asks again before it starts.
 - [src-tauri/src/deactivated.rs](src-tauri/src/deactivated.rs), the models
   switched off. It keeps their ids in the app's data folder, and only ids of
   models the app could offer.
