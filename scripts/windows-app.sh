@@ -12,10 +12,11 @@
 # which git ignores: its own Rust and Node, each pinned by version and
 # checksum, in target/windows/tools. It changes no setting of this computer's,
 # and it clears the settings a shell may hold that change what is built.
-# Two things come from outside the folder: Microsoft's C++ build tools, which
-# Rust needs on Windows and GitHub's Windows computers already have, and the
-# installer maker Tauri fetches and checks itself, which it keeps in this
-# account's local app data folder.
+# Three things come from outside the folder. Microsoft's C++ build tools,
+# which Rust needs on Windows, and Strawberry Perl, which sets up the build of
+# the OpenSSL that encrypts the boards, are already on GitHub's Windows
+# computers. The installer maker Tauri fetches and checks itself, and keeps it
+# in this account's local app data folder.
 #
 # The installer carries no model engine yet. The app starts llama.cpp's
 # llama-server when it finds it on the computer, and otherwise the window
@@ -50,17 +51,27 @@ WORK=$(pwd -P)/$TAURI/target/windows
 SYSTEM=$(cygpath -u "${SYSTEMROOT:-${SystemRoot:-C:\\Windows}}")/System32
 
 # What a shell may hold that would change the build: Rust's and Cargo's
-# settings, Node's and npm's, Tauri's, the C compiler's and linker's, and a
-# CARGO_TARGET_DIR that would put the build somewhere else.
+# settings, Node's and npm's, Tauri's, OpenSSL's and Perl's, the C compiler's
+# and linker's, and a CARGO_TARGET_DIR that would put the build somewhere else.
 while IFS= read -r name; do
   case "$name" in
     CARGO* | RUST* | NODE* | NPM* | npm_* | TAURI* | VITE* | CC | CXX | CC_* | CXX_* | CFLAGS* | CXXFLAGS* | \
-      CPPFLAGS* | LDFLAGS* | AR | CL | _CL_ | LINK | _LINK_ | INCLUDE | LIB | LIBPATH | VCINSTALLDIR | VCToolsInstallDir)
+      CPPFLAGS* | LDFLAGS* | AR | CL | _CL_ | LINK | _LINK_ | INCLUDE | LIB | LIBPATH | VCINSTALLDIR | VCToolsInstallDir | \
+      OPENSSL* | PERL*)
       unset "$name"
       ;;
   esac
 done < <(compgen -e)
 export PATH=/mingw64/bin:/usr/bin:/bin:$SYSTEM:$SYSTEM/Wbem:$SYSTEM/WindowsPowerShell/v1.0
+
+# Windows has no OpenSSL of its own, so the boards' cipher builds one from its
+# source, and a Perl script sets up that build. Git Bash's own Perl lacks
+# modules the script needs, so the build is given Strawberry Perl, from where
+# its installer and GitHub's Windows computers put it.
+perl_exe=/c/Strawberry/perl/bin/perl.exe
+[ -f "$perl_exe" ] || fail "OpenSSL, which encrypts the boards, is set up with Perl, and Git Bash's own Perl lacks what it needs. Install Strawberry Perl in C:\\Strawberry, then run this again."
+export OPENSSL_SRC_PERL
+OPENSSL_SRC_PERL=$(cygpath -w "$perl_exe")
 
 mkdir -p "$WORK/downloads" "$WORK/tools"
 
