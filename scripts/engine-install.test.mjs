@@ -79,6 +79,15 @@ test('the app installs the same llama.cpp file the Windows installer carries', (
   // And the program inside is the one the app starts on Windows.
   assert.equal(rustConst(rust, 'PROGRAM'), 'llama-server.exe');
   assert.ok(read(STARTER).includes('Engine::Llama { .. } if os == "windows" => "llama-server.exe"'));
+
+  // The archive carries none of Microsoft's C++ runtime, which the installer puts
+  // beside its engine, so the app looks for the same three libraries before it
+  // downloads anything.
+  assert.ok(rust.includes('const RUNTIME: [&str; 3] = ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"];'), 'the app looks for another runtime than the installer carries');
+  assert.ok(read(SCRIPT).includes('for library in msvcp140.dll vcruntime140.dll vcruntime140_1.dll; do'), 'the installer carries another runtime than the app looks for');
+  const check = rust.search(/if !has_runtime\(&install\.runtime\) \{\s+return Err\(NO_RUNTIME\.to_string\(\)\);/);
+  assert.ok(check > 0, 'the install does not look for the runtime');
+  assert.ok(check < rust.indexOf('downloads.turn("engine")'), 'the install takes its turn before it looks for the runtime');
 });
 
 test('it downloads only when asked, through the WAN gate, and turns no gate on', () => {
@@ -178,6 +187,8 @@ test('the Rust tests that keep each rule are there', () => {
     'a_gate_off_when_the_turn_is_taken_sends_no_request',
     'cancel_while_unpacking_stops_before_the_move_and_keeps_nothing',
     'the_turn_is_given_back_only_once_its_folder_is_cleared',
+    'without_microsofts_runtime_no_engine_is_downloaded',
+    'windows_looks_in_its_own_folders_then_on_path',
     'a_download_that_is_not_the_pinned_file_is_thrown_away',
     'only_plain_files_with_plain_names_leave_the_archive',
     'nothing_already_in_the_engines_folder_is_written_over',
@@ -196,6 +207,7 @@ test('the README and the security policy say what is downloaded, and when', () =
   const readme = flat('README.md');
   assert.ok(readme.includes('offers Install the engine at the foot of the side, and on the Installers page under Engine'), 'the README does not say where the one click is');
   assert.ok(readme.includes("one click downloads the same pinned file from llama.cpp's releases on GitHub, checks it, and unpacks it into the app's own data folder"), 'the README does not say what the click downloads, or where it goes');
+  assert.ok(readme.includes("It needs Microsoft's Visual C++ runtime, which the installer carries and this download does not; on a computer without it, nothing is downloaded, and the app says what to install."), 'the README does not say the download needs the C++ runtime');
   assert.ok(readme.includes('Uninstall moves it to the Recycle Bin'), 'the README does not say where Uninstall puts it');
   // Beside the other things the WAN gate lets through.
   assert.ok(readme.includes("and so does Install the engine, on Windows, in a copy of the app that carries none: one file from llama.cpp's releases on GitHub, checked against a pinned checksum"), 'the README does not list the download with the others the WAN gate allows');

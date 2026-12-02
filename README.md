@@ -357,8 +357,10 @@ A copy of the app that carries no engine, such as one
 the foot of the side, and on the Installers page under Engine. With the WAN
 gate on, one click downloads the same pinned file from llama.cpp's releases
 on GitHub, checks it, and unpacks it into the app's own data folder, where
-the app starts it as it would the one it carries. Uninstall moves it to the
-Recycle Bin.
+the app starts it as it would the one it carries. It needs Microsoft's
+Visual C++ runtime, which the installer carries and this download does not;
+on a computer without it, nothing is downloaded, and the app says what to
+install. Uninstall moves it to the Recycle Bin.
 
 The `.exe`'s checksum is beside it on the
 [newest release](https://github.com/Bmorrical/rusty-business/releases/latest).

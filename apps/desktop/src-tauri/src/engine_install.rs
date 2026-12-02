@@ -9,7 +9,11 @@
 //! from source, or one whose engine folder is gone. A Mac and Linux carry
 //! theirs, so nothing is offered there.
 //!
-//! Six rules live here:
+//! Seven rules live here:
+//! - it is downloaded only where Windows can find the Microsoft C++ runtime
+//!   it needs, which the installer carries beside it and this download does
+//!   not; elsewhere the person is told what to install, and nothing is
+//!   downloaded;
 //! - it is downloaded only when the person asks, through the WAN gate, from
 //!   llama.cpp's own releases on GitHub, at the one release pinned here: the
 //!   same file the installer carries. A redirect is followed only to GitHub's
@@ -25,6 +29,7 @@
 //!   to the move into the app's own folder;
 //! - Uninstall moves its folder to the Recycle Bin. Nothing is deleted.
 
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -57,6 +62,11 @@ const ARCHIVE_SHA256: &str = "4f11b151fb05e7e0b068893094e8db2406f9a258b3018020d2
 /// The engine's program inside the archive.
 const PROGRAM: &str = "llama-server.exe";
 
+/// The libraries of Microsoft's C++ runtime the engine needs. The archive
+/// carries none of them; `scripts/windows-app.sh` puts the same three beside
+/// the engine the installer carries.
+const RUNTIME: [&str; 3] = ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
+
 /// The most files the archive may hold, and the most they may come to
 /// unpacked. The pinned archive holds 53 files that come to 111 MB.
 const MOST_FILES: usize = 200;
@@ -76,6 +86,8 @@ const GATE_OFF: &str = "The WAN gate is off. Turn it on to install the engine.";
 const GATE_TURNED_OFF: &str = "The WAN gate was turned off, so the engine was not installed.";
 
 const NOT_HERE: &str = "This copy of the app does not install an engine itself.";
+
+const NO_RUNTIME: &str = "The engine needs Microsoft's Visual C++ runtime, which this computer does not have, so nothing was downloaded. Install Microsoft's Visual C++ Redistributable for x64, then press Install again.";
 
 const BUSY: &str = "Another download is running. Wait for it to finish, or cancel it.";
 
@@ -106,12 +118,18 @@ pub fn folder_in(data: &Path) -> PathBuf {
 pub struct EngineInstall {
     folder: PathBuf,
     supported: bool,
+    /// Where Windows looks for the engine's C++ runtime, past the engine's
+    /// own folder.
+    runtime: Vec<PathBuf>,
 }
 
 impl EngineInstall {
     /// For this system, with the app's own data folder.
     pub fn new(data: &Path) -> Self {
-        Self::on(std::env::consts::OS, data)
+        Self {
+            runtime: runtime_folders(std::env::var_os("SystemRoot"), std::env::var_os("PATH")),
+            ..Self::on(std::env::consts::OS, data)
+        }
     }
 
     /// For `os`, one of Rust's names for a system. Taking the system lets the
@@ -120,6 +138,7 @@ impl EngineInstall {
         Self {
             folder: folder_in(data),
             supported: os == "windows",
+            runtime: Vec::new(),
         }
     }
 
@@ -127,6 +146,28 @@ impl EngineInstall {
     fn installed(&self) -> bool {
         fs::symlink_metadata(self.folder.join(PROGRAM)).is_ok_and(|meta| meta.is_file())
     }
+}
+
+/// Where Windows looks for a program's libraries once it has looked beside
+/// the program: its own System32 folder, its own folder, and then each folder
+/// on `PATH`. `system_root` is Windows' own folder, as `SystemRoot` names it.
+fn runtime_folders(system_root: Option<OsString>, path: Option<OsString>) -> Vec<PathBuf> {
+    let mut folders = Vec::new();
+    if let Some(windows) = system_root.map(PathBuf::from) {
+        folders.push(windows.join("System32"));
+        folders.push(windows);
+    }
+    if let Some(path) = path {
+        folders.extend(std::env::split_paths(&path));
+    }
+    folders
+}
+
+/// True when every one of the runtime's libraries is in one of `folders`.
+fn has_runtime(folders: &[PathBuf]) -> bool {
+    RUNTIME
+        .iter()
+        .all(|library| folders.iter().any(|folder| folder.join(library).is_file()))
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -419,6 +460,10 @@ async fn install_from(
     if fs::symlink_metadata(&install.folder).is_ok() {
         return Err(PART_THERE.to_string());
     }
+    // An engine Windows could not start is not downloaded.
+    if !has_runtime(&install.runtime) {
+        return Err(NO_RUNTIME.to_string());
+    }
     let mut turn = downloads.turn("engine").ok_or_else(|| BUSY.to_string())?;
     let ran = match fetch(gate, &mut turn.cancel, pin, opened, &mut report).await {
         Ok(Some(archive)) => {
@@ -602,8 +647,17 @@ mod tests {
 
     fn bench(os: &str, open: bool) -> Bench {
         let root = scratch();
+        // A Windows with Microsoft's C++ runtime, as most have.
+        let system = root.join("System32");
+        fs::create_dir_all(&system).unwrap();
+        for library in RUNTIME {
+            fs::write(system.join(library), b"a library").unwrap();
+        }
         Bench {
-            install: EngineInstall::on(os, &root.join("data")),
+            install: EngineInstall {
+                runtime: vec![system],
+                ..EngineInstall::on(os, &root.join("data"))
+            },
             downloads: Downloads::new(root.join("data").join("downloads")),
             gate: Gate::at(open),
             root,
@@ -940,6 +994,69 @@ mod tests {
         let given_back = install.find("drop(turn);").expect("the turn is given back");
         assert!(waited < cleared && cleared < given_back);
         assert!(install.contains("let stopped = move || *cancel.borrow() || !watching.is_open();"));
+    }
+
+    #[test]
+    fn without_microsofts_runtime_no_engine_is_downloaded() {
+        // Copilot on #81: the installer carries the C++ runtime beside the
+        // engine, and the download does not, so an engine installed without
+        // it would never start. The person is told what to install, and
+        // GitHub is never asked.
+        let mut bench = bench("windows", true);
+        let elsewhere = bench.root.join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::write(elsewhere.join("vcruntime140.dll"), b"a library").unwrap();
+        for runtime in [Vec::new(), vec![elsewhere.clone()]] {
+            bench.install.runtime = runtime;
+            let asked = AtomicBool::new(false);
+            let refused = block_on(install_from(
+                &bench.install,
+                &bench.downloads,
+                &bench.gate,
+                PIN,
+                async {
+                    asked.store(true, Ordering::SeqCst);
+                    Ok(arriving(b"never sent", 4))
+                },
+                |_| {},
+            ));
+            assert_eq!(refused, Err(NO_RUNTIME.to_string()));
+            assert!(!asked.load(Ordering::SeqCst), "GitHub was asked");
+            assert!(!bench.install.installed());
+            assert!(!bench.downloads.running());
+            assert!(bench.nothing_staged());
+        }
+
+        // Windows looks in each folder, so the three may be in different ones.
+        let system = bench.root.join("the rest");
+        fs::create_dir_all(&system).unwrap();
+        for library in ["msvcp140.dll", "vcruntime140_1.dll"] {
+            fs::write(system.join(library), b"a library").unwrap();
+        }
+        bench.install.runtime = vec![system, elsewhere];
+        let bytes = engine_archive();
+        assert_eq!(bench.run(&bytes, &bytes, &mut Vec::new()), Ok(WHOLE));
+        assert!(bench.install.installed());
+    }
+
+    #[test]
+    fn windows_looks_in_its_own_folders_then_on_path() {
+        let windows = PathBuf::from("Windows");
+        let path = std::env::join_paths([Path::new("tools"), Path::new("more tools")]).unwrap();
+        assert_eq!(
+            runtime_folders(Some(windows.clone().into_os_string()), Some(path.clone())),
+            vec![
+                windows.join("System32"),
+                windows,
+                PathBuf::from("tools"),
+                PathBuf::from("more tools"),
+            ]
+        );
+        assert_eq!(
+            runtime_folders(None, Some(path)),
+            vec![PathBuf::from("tools"), PathBuf::from("more tools")]
+        );
+        assert!(runtime_folders(None, None).is_empty());
     }
 
     #[test]
