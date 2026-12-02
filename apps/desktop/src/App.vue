@@ -2030,7 +2030,7 @@ async function installEngine() {
 /** Uninstall moves the engine's folder to the Recycle Bin. Nothing is deleted. */
 async function uninstallEngine() {
   askUninstall.value = "";
-  if (downloading.value) return;
+  if (downloading.value || busy.value) return;
   engineNote.value = "";
   try {
     await invoke("uninstall_engine");
@@ -3113,7 +3113,7 @@ onBeforeUnmount(() => {
                 </template>
                 <template v-else-if="engineInstall?.installed && askUninstall === ENGINE_INSTALL">
                   <span class="ask-uninstall small">{{ uninstallAsk("the engine", { trash: uninstallPlace?.trash }) }}</span>
-                  <button class="link" type="button" aria-label="Yes, move the engine" :disabled="Boolean(downloading)" @click="uninstallEngine">
+                  <button class="link" type="button" aria-label="Yes, move the engine" :disabled="busy || Boolean(downloading)" @click="uninstallEngine">
                     Yes
                   </button>
                   <button class="link" type="button" @click="askUninstall = ''">No</button>
@@ -3122,7 +3122,7 @@ onBeforeUnmount(() => {
                   v-else-if="engineInstall?.installed"
                   type="button"
                   aria-label="Uninstall the engine"
-                  :disabled="Boolean(downloading)"
+                  :disabled="busy || Boolean(downloading)"
                   @click="askUninstall = ENGINE_INSTALL"
                 >
                   Uninstall

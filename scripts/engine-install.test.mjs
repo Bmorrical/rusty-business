@@ -137,6 +137,14 @@ test('one click is at the foot of the side when no engine is found, and on the I
   assert.ok(pane.includes('@click="askUninstall = ENGINE_INSTALL"'), 'Uninstall moves the engine without asking');
   assert.ok(pane.includes('aria-label="Yes, move the engine"') && pane.includes('@click="uninstallEngine"'));
   assert.equal(app.split('invoke("uninstall_engine")').length, 2, 'one call uninstalls the engine');
+  // Neither during a download nor while a model is answering, as a model's
+  // own Uninstall: both buttons are off, and the function says no.
+  assert.ok(
+    pane.includes('aria-label="Yes, move the engine" :disabled="busy || Boolean(downloading)"'),
+    'Yes moves the engine during a download, or while a model answers',
+  );
+  assert.match(pane, /aria-label="Uninstall the engine"\n\s+:disabled="busy \|\| Boolean\(downloading\)"/, 'Uninstall can be pressed during a download, or while a model answers');
+  assert.match(pageFn(app, 'uninstallEngine'), /if \(downloading\.value \|\| busy\.value\) return;/, 'the engine is moved during a download, or while a model answers');
 });
 
 test('Uninstall moves the engine to the Recycle Bin, and nothing deletes', () => {
@@ -166,6 +174,10 @@ test('the Rust tests that keep each rule are there', () => {
     'with_the_gate_off_no_engine_is_downloaded',
     'turning_the_gate_off_stops_the_install_and_keeps_nothing',
     'cancel_stops_the_install_and_keeps_nothing',
+    'the_gate_going_off_stops_the_install_with_no_cancel_pressed',
+    'a_gate_off_when_the_turn_is_taken_sends_no_request',
+    'cancel_while_unpacking_stops_before_the_move_and_keeps_nothing',
+    'the_turn_is_given_back_only_once_its_folder_is_cleared',
     'a_download_that_is_not_the_pinned_file_is_thrown_away',
     'only_plain_files_with_plain_names_leave_the_archive',
     'nothing_already_in_the_engines_folder_is_written_over',

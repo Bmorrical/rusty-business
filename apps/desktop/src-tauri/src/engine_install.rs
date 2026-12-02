@@ -20,8 +20,9 @@
 //!   nothing is written outside the engine's folder;
 //! - it is put together in the app's own downloads folder and moves into the
 //!   app's own data folder whole, only where nothing is there yet;
-//! - one download at a time: it takes the turn a model's download takes, the
-//!   same Cancel stops it, and so does turning the gate off;
+//! - one download at a time: it takes the turn a model's download takes, and
+//!   the same Cancel stops it, as does turning the gate off, at any point up
+//!   to the move into the app's own folder;
 //! - Uninstall moves its folder to the Recycle Bin. Nothing is deleted.
 
 use std::fs::{self, OpenOptions};
@@ -286,10 +287,19 @@ fn plain(name: &str) -> bool {
             .all(|part| part.is_ascii_alphanumeric() || matches!(part, '.' | '-' | '_'))
 }
 
+/// Whether a step ran to its end, or stopped part way because Cancel was
+/// pressed or the WAN gate went off.
+#[derive(Debug, PartialEq)]
+enum Ran {
+    Whole,
+    Stopped,
+}
+
 /// Unpacks the archive into `folder`, which must not be there yet. Every
 /// entry must be a plain file with a plain name, and the engine's program
-/// must be among them. A file is never written over.
-fn unpack(archive: &[u8], folder: &Path) -> Result<(), String> {
+/// must be among them. A file is never written over. `stopped` is asked
+/// before each file.
+fn unpack(archive: &[u8], folder: &Path, stopped: &dyn Fn() -> bool) -> Result<Ran, String> {
     let cannot = |error: io::Error| format!("The app could not write the engine: {error}.");
     let unexpected = || NOT_AS_EXPECTED.to_string();
     let mut zip = zip::ZipArchive::new(Cursor::new(archive)).map_err(|_| unexpected())?;
@@ -302,6 +312,9 @@ fn unpack(archive: &[u8], folder: &Path) -> Result<(), String> {
     fs::create_dir(folder).map_err(cannot)?;
     let mut room = MOST_UNPACKED;
     for index in 0..zip.len() {
+        if stopped() {
+            return Ok(Ran::Stopped);
+        }
         let entry = zip.by_index(index).map_err(|_| unexpected())?;
         let name = entry.name().map_err(|_| unexpected())?.to_string();
         if !entry.is_file() || !plain(&name) {
@@ -322,7 +335,7 @@ fn unpack(archive: &[u8], folder: &Path) -> Result<(), String> {
     if !fs::symlink_metadata(folder.join(PROGRAM)).is_ok_and(|meta| meta.is_file()) {
         return Err(unexpected());
     }
-    Ok(())
+    Ok(Ran::Whole)
 }
 
 /// Moves the unpacked engine into place in one step, and only where nothing
@@ -337,6 +350,47 @@ fn move_in(staged: &Path, folder: &Path) -> Result<(), String> {
         return Err(PART_THERE.to_string());
     }
     fs::rename(staged, folder).map_err(cannot)
+}
+
+/// Unpacks the archive and moves it into place, unless Cancel is pressed or
+/// the gate goes off first: `stopped` is asked before each file, and once
+/// more before the move.
+fn put_in(
+    archive: &[u8],
+    staged: &Path,
+    folder: &Path,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Ran, String> {
+    if unpack(archive, staged, stopped)? == Ran::Stopped || stopped() {
+        return Ok(Ran::Stopped);
+    }
+    move_in(staged, folder).map(|()| Ran::Whole)
+}
+
+/// The archive, read while the WAN gate stays on. `None` when Cancel was
+/// pressed or the gate went off. The gate is watched here, not only through
+/// the Cancel it presses: it may go off after the check in `install_from` and
+/// before this download took its turn, when there was nothing to press.
+async fn fetch(
+    gate: &Gate,
+    cancel: &mut watch::Receiver<bool>,
+    pin: Pin<'_>,
+    opened: impl Future<Output = Result<Chunks, String>>,
+    report: &mut impl FnMut(Progress),
+) -> Result<Option<Vec<u8>>, String> {
+    let reading = async {
+        let chunks = tokio::select! {
+            biased;
+            () = downloads::cancelled(cancel) => return Ok(None),
+            chunks = opened => chunks?,
+        };
+        read_pinned(chunks, pin, cancel, report).await
+    };
+    tokio::select! {
+        biased;
+        () = gate.closed() => Ok(None),
+        fetched = reading => fetched,
+    }
 }
 
 /// Downloads, checks, unpacks, and moves in, in that order. `opened` is the
@@ -366,39 +420,38 @@ async fn install_from(
         return Err(PART_THERE.to_string());
     }
     let mut turn = downloads.turn("engine").ok_or_else(|| BUSY.to_string())?;
-    let answered = tokio::select! {
-        biased;
-        () = downloads::cancelled(&mut turn.cancel) => None,
-        chunks = opened => Some(chunks),
-    };
-    let fetched = match answered {
-        None => Ok(None),
-        Some(Err(error)) => Err(error),
-        Some(Ok(chunks)) => read_pinned(chunks, pin, &mut turn.cancel, &mut report).await,
-    };
-    let result = match fetched {
+    let ran = match fetch(gate, &mut turn.cancel, pin, opened, &mut report).await {
         Ok(Some(archive)) => {
             let staged = turn.staged.clone();
             let folder = install.folder.clone();
+            // Cancel and the gate are asked between files, and before the move.
+            let cancel = turn.cancel.clone();
+            let watching = gate.clone();
+            let stopped = move || *cancel.borrow() || !watching.is_open();
             tauri::async_runtime::spawn_blocking(move || {
-                unpack(&archive, &staged).and_then(|()| move_in(&staged, &folder))
+                put_in(&archive, &staged, &folder, &stopped)
             })
             .await
             .map_err(|_| "The app could not write the engine.".to_string())
             .and_then(|done| done)
-            .map(|()| whole)
         }
+        Ok(None) => Ok(Ran::Stopped),
+        Err(error) => Err(error),
+    };
+    // The turn is given back only once its folder is cleared, so the clearing
+    // never reaches the folder of a download that takes the next turn.
+    downloads.clear();
+    drop(turn);
+    match ran {
+        Ok(Ran::Whole) => Ok(whole),
         // Turning the gate off presses Cancel, and says so.
-        Ok(None) if !gate.is_open() => Err(GATE_TURNED_OFF.to_string()),
-        Ok(None) => Ok(DownloadReport {
+        Ok(Ran::Stopped) if !gate.is_open() => Err(GATE_TURNED_OFF.to_string()),
+        Ok(Ran::Stopped) => Ok(DownloadReport {
             whole: false,
             stopped: true,
         }),
         Err(error) => Err(error),
-    };
-    drop(turn);
-    downloads.clear();
-    result
+    }
 }
 
 /// One click: downloads llama.cpp's engine through the WAN gate, checks it,
@@ -472,7 +525,10 @@ mod tests {
     // the network.
 
     use super::*;
+    use std::cell::Cell;
     use std::io::Write;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use tauri::async_runtime::block_on;
 
     fn scratch() -> PathBuf {
@@ -519,6 +575,21 @@ mod tests {
         let pieces: Vec<Result<Vec<u8>, String>> =
             bytes.chunks(size).map(|piece| Ok(piece.to_vec())).collect();
         Box::pin(futures_util::stream::iter(pieces))
+    }
+
+    /// Pending once, then ready, as a slow network is: whatever waits beside
+    /// it is looked at in between.
+    async fn pause() {
+        let mut paused = false;
+        std::future::poll_fn(|context| {
+            if paused {
+                return std::task::Poll::Ready(());
+            }
+            paused = true;
+            context.waker().wake_by_ref();
+            std::task::Poll::Pending
+        })
+        .await;
     }
 
     /// Everything one install needs, in a folder of its own.
@@ -728,6 +799,150 @@ mod tests {
     }
 
     #[test]
+    fn the_gate_going_off_stops_the_install_with_no_cancel_pressed() {
+        // The gate may go off before the install took its turn, when there
+        // was no Cancel to press. Here it goes off as GitHub answers, and the
+        // whole archive arrives at once: it is never unpacked.
+        let bench = bench("windows", true);
+        let bytes = engine_archive();
+        let (size, sum) = pin_of(&bytes);
+        let pin = Pin {
+            bytes: size,
+            sha256: &sum,
+        };
+        let gate = bench.gate.clone();
+        let chunks = arriving(&bytes, 7);
+        let opened = async move {
+            gate.set(false).ok();
+            Ok(chunks)
+        };
+        let done = block_on(install_from(
+            &bench.install,
+            &bench.downloads,
+            &bench.gate,
+            pin,
+            opened,
+            |_| {},
+        ));
+        assert_eq!(done, Err(GATE_TURNED_OFF.to_string()));
+        assert!(!bench.install.installed());
+        assert!(bench.nothing_staged());
+        assert!(!bench.downloads.running());
+
+        // Here it goes off half way, and the rest is never read.
+        let half_way = self::bench("windows", true);
+        let read_on = Arc::new(AtomicBool::new(false));
+        let (first, rest) = bytes.split_at(bytes.len() / 2);
+        let pieces = [first.to_vec(), rest.to_vec()];
+        let (gate, reading) = (half_way.gate.clone(), read_on.clone());
+        let chunks: Chunks = Box::pin(futures_util::stream::iter(pieces).enumerate().then(
+            move |(at, piece)| {
+                let (gate, reading) = (gate.clone(), reading.clone());
+                async move {
+                    if at == 1 {
+                        gate.set(false).ok();
+                        pause().await;
+                        reading.store(true, Ordering::SeqCst);
+                    }
+                    Ok::<_, String>(piece)
+                }
+            },
+        ));
+        let done = block_on(install_from(
+            &half_way.install,
+            &half_way.downloads,
+            &half_way.gate,
+            pin,
+            async move { Ok(chunks) },
+            |_| {},
+        ));
+        assert_eq!(done, Err(GATE_TURNED_OFF.to_string()));
+        assert!(
+            !read_on.load(Ordering::SeqCst),
+            "the download read on with the gate off"
+        );
+        assert!(!half_way.install.installed());
+        assert!(half_way.nothing_staged());
+        assert!(!half_way.downloads.running());
+    }
+
+    #[test]
+    fn a_gate_off_when_the_turn_is_taken_sends_no_request() {
+        // The gate went off after the check in `install_from`, before the
+        // turn: GitHub is never asked.
+        let gate = Gate::at(false);
+        let asked = AtomicBool::new(false);
+        let opened = async {
+            asked.store(true, Ordering::SeqCst);
+            Ok(arriving(b"never sent", 4))
+        };
+        let (_sender, mut cancel) = watch::channel(false);
+        let fetched = block_on(fetch(&gate, &mut cancel, PIN, opened, &mut |_| {}));
+        assert_eq!(fetched, Ok(None));
+        assert!(
+            !asked.load(Ordering::SeqCst),
+            "GitHub was asked with the gate off"
+        );
+    }
+
+    #[test]
+    fn cancel_while_unpacking_stops_before_the_move_and_keeps_nothing() {
+        // The archive holds three files: Cancel is asked before each, and
+        // once more before the move. Whichever ask finds it pressed, the
+        // engine never moves in.
+        let bytes = engine_archive();
+        for pressed_at in 1..=4 {
+            let root = scratch();
+            let (staged, folder) = (root.join("staged"), root.join("engine"));
+            let asked = Cell::new(0);
+            let stopped = || {
+                asked.set(asked.get() + 1);
+                asked.get() >= pressed_at
+            };
+            assert_eq!(
+                put_in(&bytes, &staged, &folder, &stopped),
+                Ok(Ran::Stopped),
+                "{pressed_at}"
+            );
+            assert_eq!(asked.get(), pressed_at);
+            assert!(
+                fs::symlink_metadata(&folder).is_err(),
+                "the engine moved in after Cancel ({pressed_at})"
+            );
+        }
+        // Never pressed, it moves in whole.
+        let root = scratch();
+        let (staged, folder) = (root.join("staged"), root.join("engine"));
+        assert_eq!(put_in(&bytes, &staged, &folder, &|| false), Ok(Ran::Whole));
+        assert!(folder.join(PROGRAM).is_file());
+        assert!(fs::symlink_metadata(&staged).is_err());
+    }
+
+    #[test]
+    fn the_turn_is_given_back_only_once_its_folder_is_cleared() {
+        // Given back first, the turn could go to another download, whose own
+        // folder the clearing would then reach. The worker is waited on
+        // before either, so nothing is still being written as it goes.
+        let code = include_str!("engine_install.rs")
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .unwrap();
+        let install = &code[code.find("async fn install_from(").unwrap()..];
+        let install = &install[..install.find("\n}\n").unwrap()];
+        let waited = install
+            .find(
+                "put_in(&archive, &staged, &folder, &stopped)\n            })\n            .await",
+            )
+            .expect("the worker is waited on");
+        let cleared = install
+            .find("downloads.clear();")
+            .expect("the folder is cleared");
+        let given_back = install.find("drop(turn);").expect("the turn is given back");
+        assert!(waited < cleared && cleared < given_back);
+        assert!(install.contains("let stopped = move || *cancel.borrow() || !watching.is_open();"));
+    }
+
+    #[test]
     fn a_download_that_is_not_the_pinned_file_is_thrown_away() {
         let bytes = engine_archive();
         // Another file of the same size, a longer one, and a shorter one.
@@ -860,7 +1075,7 @@ mod tests {
         let folder = scratch().join("engine");
         // Each file may only use the room the ones before it left.
         let bytes = archive(&[(PROGRAM, b"the program")]);
-        assert_eq!(unpack(&bytes, &folder), Ok(()));
+        assert_eq!(unpack(&bytes, &folder, &|| false), Ok(Ran::Whole));
         // The pinned archive's 53 files, 110,540,573 bytes unpacked, must fit.
         const { assert!(MOST_UNPACKED >= 110_540_573 && MOST_FILES >= 53) };
         let many: Vec<(String, &[u8])> = (0..=MOST_FILES)
@@ -868,7 +1083,7 @@ mod tests {
             .collect();
         let many: Vec<(&str, &[u8])> = many.iter().map(|(name, body)| (&name[..], *body)).collect();
         assert_eq!(
-            unpack(&archive(&many), &scratch().join("engine")),
+            unpack(&archive(&many), &scratch().join("engine"), &|| false),
             Err(NOT_AS_EXPECTED.to_string())
         );
     }
@@ -893,7 +1108,7 @@ mod tests {
         );
         // And one that appears while the download runs is left too.
         let staged = scratch().join("staged");
-        unpack(&bytes, &staged).unwrap();
+        assert_eq!(unpack(&bytes, &staged, &|| false), Ok(Ran::Whole));
         let taken = scratch().join("engine").join("llama");
         fs::create_dir_all(&taken).unwrap();
         assert_eq!(move_in(&staged, &taken), Err(PART_THERE.to_string()));
@@ -1052,7 +1267,11 @@ mod tests {
         assert_eq!(arrived.len() as u64, ARCHIVE_BYTES);
 
         let folder = scratch().join("engine");
-        unpack(&arrived, &folder).expect("the archive unpacks as the app expects");
+        assert_eq!(
+            unpack(&arrived, &folder, &|| false),
+            Ok(Ran::Whole),
+            "the archive unpacks as the app expects"
+        );
         for name in [
             PROGRAM,
             "llama-server-impl.dll",
