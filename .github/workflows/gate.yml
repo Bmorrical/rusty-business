@@ -67,6 +67,11 @@ jobs:
     name: Desktop app on Windows (page build, Rust format, lint, and tests)
     runs-on: windows-2025
     timeout-minutes: 45
+    # OpenSSL, which encrypts the boards on Windows, is set up with Perl, and
+    # Git Bash's own Perl lacks what it needs. windows-2025 has Strawberry
+    # Perl, the one scripts/windows-app.sh asks a person for.
+    env:
+      OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

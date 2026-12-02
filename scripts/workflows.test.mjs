@@ -738,6 +738,22 @@ test("the gate checks the desktop app's Rust on Windows too, with the commands m
       `"${command}" does not run in Git Bash, in ${folder}`,
     );
   }
+
+  // Windows builds its own OpenSSL, for the boards' database, and its setup
+  // needs Strawberry Perl: Git Bash's Perl lacks Locale::Maketext::Simple.
+  // The job hands every step the same Perl scripts/windows-app.sh uses.
+  assert.match(
+    readFileSync(path.join(REPO, 'apps/desktop/src-tauri/Cargo.toml'), 'utf8'),
+    /^\[target\.'cfg\(windows\)'\.dependencies\]\nrusqlite = \{[^}\n]*"bundled-sqlcipher-vendored-openssl"/m,
+    'Windows no longer builds its own OpenSSL, so the job needs no Perl',
+  );
+  const script = readFileSync(path.join(REPO, 'scripts/windows-app.sh'), 'utf8');
+  const perl = /^perl_exe=\/c\/(\S+)$/m.exec(script)?.[1];
+  assert.ok(perl, 'scripts/windows-app.sh no longer names its Perl');
+  assert.ok(
+    job.body.includes(`    env:\n      OPENSSL_SRC_PERL: C:\\${perl.replaceAll('/', '\\')}\n    steps:\n`),
+    'the Windows job does not give OpenSSL Strawberry Perl, the one scripts/windows-app.sh uses',
+  );
 });
 
 // Git on Windows changes a text file's line endings on checkout, unless
