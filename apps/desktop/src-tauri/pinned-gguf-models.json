@@ -44,6 +44,17 @@
     ]
   },
   {
+    "id": "google/gemma-4-31B-it-qat-q4_0-gguf",
+    "revision": "59dde24573e7e61570dba08b18a2e1fe246955ed",
+    "files": [
+      {
+        "name": "gemma-4-31B_q4_0-it.gguf",
+        "bytes": 17651001568,
+        "sha256": "179cfb99212709597eae5929112cfca677e1bbf566178b479ae1da0c4772874b"
+      }
+    ]
+  },
+  {
     "id": "ggml-org/Meta-Llama-3.1-8B-Instruct-Q4_0-GGUF",
     "revision": "0aba27dd2f1c7f4941a94a5c59d80e0a256f9ff8",
     "files": [
@@ -51,6 +62,39 @@
         "name": "meta-llama-3.1-8b-instruct-q4_0.gguf",
         "bytes": 6036116480,
         "sha256": "b4778681efbd6898fe1965e74f810b3b7dfdf6afab01df9c88c1b0e6e9ca122d"
+      }
+    ]
+  },
+  {
+    "id": "ggml-org/Qwen3.8-27B-GGUF",
+    "revision": "c1869413dece09109e55b7dcc2c77ef382b0d0bd",
+    "files": [
+      {
+        "name": "Qwen3.8-27B-Q4_K_M.gguf",
+        "bytes": 19403684480,
+        "sha256": "d15d4b6de55f662ac40e867702d31afe738d032fa06b829b2b1a21a49d4a48ee"
+      }
+    ]
+  },
+  {
+    "id": "ggml-org/GLM-4.7-Flash-GGUF",
+    "revision": "7559e96b7e324ab405897dc2b91492b0f376ad4a",
+    "files": [
+      {
+        "name": "GLM-4.7-Flash-Q4_K.gguf",
+        "bytes": 18244193920,
+        "sha256": "b6019edc5fbe37d3660d2e994d16c839a7855a6f03362c5dcf8142ba479cd0d2"
+      }
+    ]
+  },
+  {
+    "id": "mistralai/Ministral-3-14B-Instruct-2512-GGUF",
+    "revision": "74fac473c43357d7fb2671713608183cc72496d0",
+    "files": [
+      {
+        "name": "Ministral-3-14B-Instruct-2512-Q4_K_M.gguf",
+        "bytes": 8239593024,
+        "sha256": "824e0f3373e69b84f2cae46fdcb9bd1ebc6ab3bfc7acc125d818b7b8178cc613"
       }
     ]
   }

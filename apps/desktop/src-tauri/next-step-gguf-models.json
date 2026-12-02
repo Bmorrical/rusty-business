@@ -1,0 +1,105 @@
+[
+  {
+    "id": "ggml-org/gpt-oss-120b-GGUF",
+    "revision": "f59990363fbbb67f01bce03e5e7bf0929e3e320b",
+    "files": [
+      {
+        "name": "gpt-oss-120b-MXFP4.gguf",
+        "bytes": 63387346208,
+        "sha256": "582bd40f6886200101f4c4ed9f25f3fe80cc14c86e9e2b37746cd8904a0c622d"
+      }
+    ]
+  },
+  {
+    "id": "ggml-org/Llama-4-Scout-17B-16E-Instruct-GGUF",
+    "revision": "42675345da11ade9203a5187595da7b74d4ff2ac",
+    "files": [
+      {
+        "name": "Llama-4-Scout-17B-16E-Instruct-Q4_K_M-00001-of-00002.gguf",
+        "bytes": 49848377344,
+        "sha256": "e1a3539e1b4c205d7038cb276d92dc01709babc5c2eb8225bce3753ba64bbed7"
+      },
+      {
+        "name": "Llama-4-Scout-17B-16E-Instruct-Q4_K_M-00002-of-00002.gguf",
+        "bytes": 15511520608,
+        "sha256": "53d9a61b90e38330daa4bb07afe56aa3e74a3d3aa31d344c053ebbdcfe5d59fe"
+      }
+    ]
+  },
+  {
+    "id": "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF",
+    "revision": "e0fecb69cb3e5e4c5e8a056fa2aec98c78e91246",
+    "files": [
+      {
+        "name": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf",
+        "bytes": 22018326528,
+        "sha256": "91d63363e782c8a3d5f4be42816eba8e0d42dd2530bd07a7d0d2dc440599af75"
+      }
+    ]
+  },
+  {
+    "id": "ggml-org/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF",
+    "revision": "03fd362d2386de0887ed9755f9ea61c8e2b41e81",
+    "files": [
+      {
+        "name": "NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-Q4_0.gguf",
+        "bytes": 72101548000,
+        "sha256": "fe82c76e29a4af50ea8ebe577c6736fddeac9ec403eed303b688bccc4e372c4b"
+      }
+    ]
+  },
+  {
+    "id": "ggml-org/Qwen3.8-Flash-Next-GGUF",
+    "revision": "a3e717e66206086bffa2be26abbbf22e84e93f36",
+    "files": [
+      {
+        "name": "Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf",
+        "bytes": 10945568,
+        "sha256": "fff211678a8e954f8872998f549728653e3e4a285af2cee9c1d2e4017cc488f7"
+      },
+      {
+        "name": "Qwen3.8-Flash-Next-IQ4_NL-00002-of-00002.gguf",
+        "bytes": 102037963584,
+        "sha256": "cda8655e452be8307cc4035a6aabe9c6e000ad0be5d6a9281f79d7573cd41a96"
+      }
+    ]
+  },
+  {
+    "id": "ggml-org/GLM-4.5-Air-GGUF",
+    "revision": "c295fbe54acaa6cbe9158e4334d0fa1791164b57",
+    "files": [
+      {
+        "name": "GLM-4.5-Air-Q4_K_M-00001-of-00002.gguf",
+        "bytes": 9308768,
+        "sha256": "f1c043df1877b7364fd8df129d010164010ead36333438e649ef8b412e57fd51"
+      },
+      {
+        "name": "GLM-4.5-Air-Q4_K_M-00002-of-00002.gguf",
+        "bytes": 63624271808,
+        "sha256": "524c7dc97b8206bdbc584fde130c909a4e927f1c7b2f973255fc9af9b9fc3b4b"
+      }
+    ]
+  },
+  {
+    "id": "ggml-org/Devstral-2-123B-Instruct-2512-GGUF",
+    "revision": "9ebf2e37c73222b9e3f9ae5b8a5570e2f0fd6bda",
+    "files": [
+      {
+        "name": "Devstral-2-123B-Instruct-2512-Q8_0.gguf",
+        "bytes": 132854938656,
+        "sha256": "3da2869920272b9428f1df3a524b13ecdcfa958561117c1093c96c06c9efc1f3"
+      }
+    ]
+  },
+  {
+    "id": "tiiuae/Falcon-H1-34B-Instruct-GGUF",
+    "revision": "ceb29e9c241944eb64c44325972c4e9470271d92",
+    "files": [
+      {
+        "name": "Falcon-H1-34B-Instruct-Q4_K_M.gguf",
+        "bytes": 20336841440,
+        "sha256": "9f7fcda8783567bf0b28eceba6d558046a89d191b4052099ba4d99ce70e91f8e"
+      }
+    ]
+  }
+]

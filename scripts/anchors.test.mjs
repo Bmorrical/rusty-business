@@ -154,7 +154,7 @@ const WAYS = [
   { text: 'Build it from source', address: 'build-it-from-source' },
   { text: 'Run it from localhost', address: 'run-it-from-localhost' },
 ];
-const BUILD_NEEDS = ["Apple's command line tools", "Microsoft's C++ build tools", 'WebKitGTK', 'OpenSSL', 'a C compiler'];
+const BUILD_NEEDS = ["Apple's command line tools", "Microsoft's C++ build tools", 'Strawberry Perl', 'WebKitGTK', 'OpenSSL', 'a C compiler'];
 
 /** The text of a "## " section, from its heading to the next "## " heading. */
 function sectionOf(address) {

@@ -104,7 +104,11 @@ pub fn run(args: &[String]) -> Option<i32> {
             "Could not find this computer's data folder.",
         ));
     };
-    let boards = Boards::new(data.join(IDENTIFIER).join("boards"));
+    let boards = Boards::open(
+        data.join(IDENTIFIER).join("boards"),
+        &crate::store::SystemKeys::new(IDENTIFIER),
+        |said| eprintln!("{said}"),
+    );
     Some(run_in(&boards, &args[1..], &mut out))
 }
 
@@ -216,7 +220,10 @@ fn every(
 ) -> i32 {
     let ids = match id {
         Some(id) => vec![id.to_string()],
-        None => boards.sources(),
+        None => match boards.sources() {
+            Ok(ids) => ids,
+            Err(problem) => return refuse(out, &problem),
+        },
     };
     if ids.is_empty() {
         return refuse(out, "No board has a file yet. Start with import or export.");
@@ -641,7 +648,7 @@ mod tests {
         let (code, _) = board(&boards, &["import", other.to_str().unwrap()]);
         assert_eq!(code, REFUSED);
         assert_eq!(fs::read(&other).unwrap(), br#"{"milk": 2}"#);
-        assert_eq!(boards.sources(), ["garden"]);
+        assert_eq!(boards.sources().unwrap(), ["garden"]);
     }
 
     // "one command option at the cli to push pull either way"
@@ -995,7 +1002,7 @@ mod tests {
         assert_eq!(here(&boards, "garden").name, "Kitchen garden");
         // pond still has no file, and was left out.
         assert!(!said.contains("pond"), "{said}");
-        assert_eq!(boards.sources(), ["garden", "meadow", "orchard"]);
+        assert_eq!(boards.sources().unwrap(), ["garden", "meadow", "orchard"]);
 
         // Refused is worse than done, and conflicts are worse than refused.
         change(&boards, "orchard", |board| {
@@ -1532,5 +1539,46 @@ mod tests {
         assert_eq!(code, REFUSED, "{said}");
         assert!(said.contains("is on line 3 of the format"), "{said}");
         assert!(boards.local("orchard").unwrap().is_none());
+    }
+    /// Boards whose database is here and does not open: every command that
+    /// reads or writes them is refused, says why, and leaves with 1.
+    #[test]
+    fn a_database_that_will_not_open_refuses_every_command() {
+        let (_, shared) = scratch();
+        let folder = shared.parent().unwrap().join("data").join("boards");
+        let kept = Boards::kept(folder.clone(), &crate::store::tests::TestKeys::default()).unwrap();
+        kept.pull(named("garden", "Garden")).unwrap();
+        kept.remember("garden", &shared.join("garden.json"))
+            .unwrap();
+        drop(kept);
+        let file = shared.join("garden.json");
+        put(&file, &named("garden", "Garden"));
+
+        let mut said = String::new();
+        let boards = Boards::open(folder, &crate::store::tests::TestKeys::default(), |text| {
+            said = text.to_string()
+        });
+        let file = file.to_str().unwrap();
+        for words in [
+            vec!["list"],
+            vec!["import", file],
+            vec!["export", "garden", file],
+            vec!["pull"],
+            vec!["pull", "garden"],
+            vec!["push"],
+            vec!["push", "garden"],
+            vec!["sync"],
+            vec!["sync", "garden", "--mine"],
+        ] {
+            let (code, out) = board(&boards, &words);
+            assert_eq!(code, REFUSED, "{words:?}: {out}");
+            assert!(out.contains(&said), "{words:?}: {out}");
+        }
+        assert_eq!(
+            fs::read_to_string(file).unwrap(),
+            Boards::written(&named("garden", "Garden")).unwrap(),
+            "the file was written"
+        );
+        assert_eq!(board(&boards, &["help"]).0, DONE);
     }
 }

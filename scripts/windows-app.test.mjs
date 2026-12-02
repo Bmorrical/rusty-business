@@ -14,12 +14,14 @@
 // They also fail when the scripts could check out with Windows line endings,
 // which Git Bash cannot run.
 //
-// Most checks read the files as text. Two run the script on this computer,
-// which stops it before it fetches or builds anything.
+// Most checks read the files as text. Three run the script on this computer,
+// which stops it before it fetches or builds anything. The third stands in for
+// Git Bash's uname, so the script gets as far as looking for Strawberry Perl.
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -256,10 +258,53 @@ test("it clears the shell's settings that change what is built, before it fetche
   const clear = /^while IFS= read -r name; do\n {2}case "\$name" in\n([\s\S]*?)\n {6}unset "\$name"\n {6};;\n {2}esac\ndone < <\(compgen -e\)$/m.exec(SCRIPT);
   assert.ok(clear, 'the script does not clear the settings the shell holds');
   const names = clear[1].replace(/\\\n/g, ' ').replace(/\)\s*$/, '').split('|').map((name) => name.trim());
-  for (const name of ['CARGO*', 'RUST*', 'NODE*', 'NPM*', 'npm_*', 'TAURI*', 'VITE*', 'CC', 'CXX', 'CFLAGS*', 'LDFLAGS*', 'CL', '_CL_', 'LINK', '_LINK_', 'INCLUDE', 'LIB', 'LIBPATH']) {
+  for (const name of ['CARGO*', 'RUST*', 'NODE*', 'NPM*', 'npm_*', 'TAURI*', 'VITE*', 'CC', 'CXX', 'CFLAGS*', 'LDFLAGS*', 'CL', '_CL_', 'LINK', '_LINK_', 'INCLUDE', 'LIB', 'LIBPATH', 'OPENSSL*', 'PERL*']) {
     assert.ok(names.includes(name), `${name} is not cleared`);
   }
   assert.ok(firstAt(/^done < <\(compgen -e\)$/) < firstAt(/^mkdir -p /), 'the settings are cleared after work starts');
+});
+
+test("OpenSSL's build is set up with Strawberry Perl, since Git Bash's own Perl lacks what it needs", () => {
+  // The 0.8.6 Release run stopped here: OpenSSL's setup script, run by Git
+  // Bash's Perl, could not find Locale::Maketext::Simple. Only Windows builds
+  // its own OpenSSL, for the boards' database.
+  assert.match(
+    read('apps/desktop/src-tauri/Cargo.toml'),
+    /^\[target\.'cfg\(windows\)'\.dependencies\]\nrusqlite = \{[^}\n]*"bundled-sqlcipher-vendored-openssl"/m,
+    'Windows no longer builds its own OpenSSL, so scripts/windows-app.sh needs no Perl',
+  );
+  assert.equal(valueOf('perl_exe'), '/c/Strawberry/perl/bin/perl.exe');
+  assert.ok(COMMANDS.includes('export OPENSSL_SRC_PERL'), 'OpenSSL is not told which Perl to use');
+  assert.equal(valueOf('OPENSSL_SRC_PERL'), '$(cygpath -w "$perl_exe")', 'OpenSSL is not given Strawberry Perl the Windows way');
+  const order = [/^done < <\(compgen -e\)$/, /^\[ -f "\$perl_exe" \] \|\| fail /, /^OPENSSL_SRC_PERL=/, /npm run tauri -- build/].map(firstAt);
+  assert.ok(order.every((at) => at >= 0), `a step is missing: ${order}`);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'Strawberry Perl is not looked for and set after the settings are cleared and before the build');
+});
+
+test('without Strawberry Perl it says what to install, and stops before it fetches or builds anything', () => {
+  const perl = '/c/Strawberry/perl/bin/perl.exe';
+  assert.equal(existsSync(perl), false, `this computer has ${perl}`);
+  const work = path.join(REPO, 'apps/desktop/src-tauri/target/windows');
+  const workBefore = existsSync(work);
+  const folder = mkdtempSync(path.join(tmpdir(), 'windows-app-perl-'));
+  try {
+    // Stand-ins that answer as Git Bash on 64-bit Windows does.
+    writeFileSync(path.join(folder, 'uname'), '#!/bin/sh\ncase "$1" in -s) echo MINGW64_NT-10.0-26100 ;; -m) echo x86_64 ;; esac\n', { mode: 0o755 });
+    writeFileSync(path.join(folder, 'cygpath'), '#!/bin/sh\necho /c/Windows\n', { mode: 0o755 });
+    const here = spawnSync('/bin/bash', [path.join(REPO, 'scripts/windows-app.sh')], {
+      encoding: 'utf8',
+      env: { PATH: `${folder}:/usr/bin:/bin`, PERL: '/usr/bin/perl', OPENSSL_SRC_PERL: '/usr/bin/perl' },
+    });
+    assert.equal(here.status, 1, 'scripts/windows-app.sh did not stop without Strawberry Perl');
+    assert.equal(
+      here.stderr,
+      "OpenSSL, which encrypts the boards, is set up with Perl, and Git Bash's own Perl lacks what it needs. Install Strawberry Perl in C:\\Strawberry, then run this again.\n",
+    );
+    assert.equal(here.stdout, '');
+    if (!workBefore) assert.equal(existsSync(work), false, 'the script made target/windows before it stopped');
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test('it removes only what it made, inside target/windows, and the engine folder git ignores', () => {

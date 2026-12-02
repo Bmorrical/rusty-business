@@ -420,7 +420,8 @@ test('Release builds the Mac app on a Mac, the Windows installer on Windows, and
   );
 
   // windows-2025 is a 64-bit Windows with Microsoft's C++ build tools, which
-  // Rust needs there. The script runs in Git Bash, as it does for a person.
+  // Rust needs there, and Strawberry Perl, which sets up the build of OpenSSL.
+  // The script runs in Git Bash, as it does for a person.
   assert.match(windows.body, /^ {4}needs: gate$/m);
   assert.match(windows.body, /^ {4}runs-on: windows-2025$/m);
   assert.deepEqual(runsOf(windows.body), ['bash scripts/windows-app.sh'], 'the windows job runs anything but the build script');

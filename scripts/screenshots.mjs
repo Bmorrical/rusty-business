@@ -41,7 +41,8 @@ export const SCALE = 2;
  * One picture each. `open` is the id of the saved chat to show, `thinking`
  * opens that chat's thinking, `top` shows the chat from its first question
  * rather than its last answer, `page` opens the Installers or Settings page,
- * `tab` opens one of that page's tabs, by its name,
+ * `tab` opens one of that page's tabs, by its name, `heading` scrolls to the
+ * heading with that text,
  * `engine: 'off'` is the app with no engine answering, and
  * `engine: 'first-run'` is the app on a computer with none of its models yet.
  */
@@ -55,6 +56,7 @@ export const SCENES = [
   { file: 'installers.png', scheme: 'dark', engine: 'on', page: 'settings', tab: 'Models' },
   { file: 'pictures.png', scheme: 'light', engine: 'on', page: 'installers', tab: 'Pictures' },
   { file: 'settings.png', scheme: 'light', engine: 'on', page: 'settings', tab: 'Models' },
+  { file: 'next-steps.png', scheme: 'dark', engine: 'on', page: 'settings', tab: 'Models', heading: 'Next-step models' },
 ];
 
 /** The button in the side bar that opens each page a picture shows. */
@@ -81,6 +83,13 @@ export const VISION_NOT_INSTALLED = {
   onDisk: [],
   startHint: 'pip install mlx-vlm',
 };
+
+/**
+ * The next-step models as next_step_models gives them on the Mac the pictures
+ * show: 96 GB of memory and room on the disk. A Rust test in nextsteps.rs
+ * keeps the file as the app says it, so each line is the app's own.
+ */
+export const NEXT_STEPS_HERE = JSON.parse(readFileSync(path.join(PICTURES, 'next-steps.json'), 'utf8'));
 
 /** The outside engines as outside_status gives them before anyone adds one. */
 export const OUTSIDE_NOT_ADDED = [
@@ -152,25 +161,46 @@ export function forMakers(report, picked) {
 /**
  * Every maker on the app's list with its models, as makers_status gives it.
  * The recording offers every model on the list, so its offers are the list,
- * with the models that read pictures after each maker's own.
+ * with the models that read pictures after each maker's own, and the
+ * next-step models after those, with no download: Settings offers them under
+ * Next-step models.
  * The stand-in carries this function into the page, so it uses nothing else.
  */
-export function makersStatus(report, picked, pictureOffers = []) {
+export function makersStatus(report, picked, pictureOffers = [], nextSteps = []) {
+  // Where each maker is based, as `COUNTRIES` in engine.rs has it. It is
+  // kept in here, since the page's stand-in carries this function's text.
+  const countries = {
+    Microsoft: 'United States',
+    OpenAI: 'United States',
+    NVIDIA: 'United States',
+    Google: 'United States',
+    Meta: 'United States',
+    Alibaba: 'China',
+    'Z.ai': 'China',
+    'Mistral AI': 'France',
+    'Thinking Machines Lab': 'United States',
+    'Nous Research': 'United States',
+    TII: 'United Arab Emirates',
+  };
   const offers = [...report.offers, ...pictureOffers];
-  const names = [...new Set(offers.map((offer) => offer.maker))];
+  const names = [...new Set([...offers, ...nextSteps].map((entry) => entry.maker))];
+  const listed = (entry, offer, nextStep) => ({
+    name: entry.name,
+    license: entry.license,
+    pictures: pictureOffers.some((picture) => picture.id === offer?.id),
+    onDisk: report.onDisk.some((model) => model.name === entry.name),
+    ids: report.onDisk.filter((model) => model.name === entry.name).map((model) => model.id),
+    offer,
+    nextStep,
+  });
   return names.map((name) => ({
     name,
+    country: countries[name] ?? '',
     picked: picked.includes(name),
-    models: offers
-      .filter((offer) => offer.maker === name)
-      .map((offer) => ({
-        name: offer.name,
-        license: offer.license,
-        pictures: pictureOffers.some((entry) => entry.id === offer.id),
-        onDisk: report.onDisk.some((model) => model.name === offer.name),
-        ids: report.onDisk.filter((model) => model.name === offer.name).map((model) => model.id),
-        offer,
-      })),
+    models: [
+      ...offers.filter((offer) => offer.maker === name).map((offer) => listed(offer, offer, false)),
+      ...nextSteps.filter((next) => next.maker === name).map((next) => listed(next, null, true)),
+    ],
   }));
 }
 
@@ -229,7 +259,7 @@ export function engineFor(scene, engine, sessions) {
 }
 
 /**
- * The script that stands in for Rust inside the page. It answers the twelve
+ * The script that stands in for Rust inside the page. It answers the thirteen
  * calls the pictures need and refuses the rest, a download and a change of
  * makers among them. Grok is not added. Asked to start the engine, it starts
  * nothing and gives the reason it was handed, by default that the engine's
@@ -238,7 +268,8 @@ export function engineFor(scene, engine, sessions) {
  * The makers are picked as the app picks them before the person does, and
  * the engine's report holds only their models. No model is switched off, and
  * Uninstall would move one to the Trash, as on a Mac. Phi-3.5 Vision is
- * offered, as on a Mac, and no model that reads pictures is on the disk.
+ * offered, as on a Mac, and no model that reads pictures is on the disk. The
+ * next-step models are what a Mac with 96 GB is told.
  */
 export function standIn(engine, sessions, start = NOT_STARTED, stack = STACK_RUNNING) {
   return `(() => {
@@ -250,12 +281,14 @@ export function standIn(engine, sessions, start = NOT_STARTED, stack = STACK_RUN
     const outside = ${JSON.stringify(OUTSIDE_NOT_ADDED)};
     const pictureOffers = ${JSON.stringify(PICTURE_OFFERS)};
     const vision = ${JSON.stringify(VISION_NOT_INSTALLED)};
+    const nextSteps = ${JSON.stringify(NEXT_STEPS_HERE)};
     const forMakers = ${forMakers};
     const makersStatus = ${makersStatus};
     const latestAnswers = ${latestAnswers};
     const answers = {
       engine_status: () => forMakers(engine, picked),
-      makers_status: () => makersStatus(engine, picked, pictureOffers),
+      makers_status: () => makersStatus(engine, picked, pictureOffers, nextSteps),
+      next_step_models: () => nextSteps,
       picture_engine_status: () => vision,
       start_engine: () => notStarted,
       start_stack: () => stack,
@@ -411,7 +444,9 @@ async function takePicture(send, address, scene, engine, sessions) {
   const { report, start, saved } = engineFor(scene, engine, sessions);
   await send('Page.addScriptToEvaluateOnNewDocument', { source: standIn(report, saved, start) }, tab);
   await send('Page.navigate', { url: address }, tab);
-  await until(send, tab, `document.querySelector('.engine .dot') !== null`, 'the engine line');
+  // A dot under the chats says the engine answered; one in the engine's own
+  // line says it did not.
+  await until(send, tab, `document.querySelector('.status-row .dot, .engine .dot') !== null`, 'the engine line');
   if (scene.engine !== 'on') {
     // With no engine answering, the page asks for one to be started. The
     // picture is of the page once it has its answer, not of the wait.
@@ -446,9 +481,15 @@ async function takePicture(send, address, scene, engine, sessions) {
       await inPage(send, tab, `[...document.querySelectorAll('.settings-tabs button')].find((button) => button.textContent.trim() === ${name}).click()`);
     }
     await until(send, tab, `document.querySelectorAll('.makers > li, .offers > li').length > 0`, 'the models');
-    // Scrolled to the first maker, or the first model that reads pictures,
-    // the picture holds the whole list.
-    await inPage(send, tab, `document.querySelector('.makers > li, .offers > li').scrollIntoView({ block: 'start' })`);
+    // Scrolled to the filter by where each maker is based, or else the first
+    // maker, or the first model that reads pictures, the picture holds the
+    // whole list.
+    await inPage(send, tab, `document.querySelector('.makers-pick.countries, .makers > li, .offers > li').scrollIntoView({ block: 'start' })`);
+  }
+  if (scene.heading) {
+    const heading = JSON.stringify(scene.heading);
+    await until(send, tab, `[...document.querySelectorAll('h3')].some((each) => each.textContent.trim() === ${heading})`, scene.heading);
+    await inPage(send, tab, `[...document.querySelectorAll('h3')].find((each) => each.textContent.trim() === ${heading}).scrollIntoView({ block: 'start' })`);
   }
 
   // Wait for the fonts, then for two frames, so the picture is of a settled page.

@@ -1284,10 +1284,14 @@ mod tests {
         assert!(code.contains("child: Mutex<Option<Ours>>,"));
         // The picture engine's starter is the same kind, so it gets the same.
         assert!(include_str!("vision.rs").contains("pub struct PictureStarter(pub Starter);"));
-        // The calls come from Microsoft's own crate, and on Windows only.
-        assert!(include_str!("../Cargo.toml").contains(
-            "[target.'cfg(windows)'.dependencies]\nwindows-sys = { version = \"0.61\", features = [\"Win32_Security\", \"Win32_System_JobObjects\", \"Win32_System_Threading\"] }"
-        ));
+        // The calls come from Microsoft's own crate, and on Windows only: in
+        // the table of what Windows alone depends on, wherever in it.
+        let (_, windows) = include_str!("../Cargo.toml")
+            .split_once("\n[target.'cfg(windows)'.dependencies]\n")
+            .expect("Cargo.toml has no table of what Windows alone depends on");
+        let windows = windows.split("\n[").next().unwrap_or(windows);
+        assert!(windows.lines().any(|line| line
+            == "windows-sys = { version = \"0.61\", features = [\"Win32_Security\", \"Win32_System_JobObjects\", \"Win32_System_Threading\"] }"));
     }
 
     #[test]

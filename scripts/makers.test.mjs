@@ -29,7 +29,7 @@ const MAKERS = 'apps/desktop/src-tauri/src/makers.rs';
 const LIB = 'apps/desktop/src-tauri/src/lib.rs';
 
 /** The makers on the app's list, in its order. A new one is added here on purpose. */
-const LISTED = ['Microsoft', 'OpenAI', 'NVIDIA', 'Google', 'Meta'];
+const LISTED = ['Microsoft', 'OpenAI', 'NVIDIA', 'Google', 'Meta', 'Alibaba', 'Z.ai', 'Mistral AI'];
 
 /** The Rust tests that keep the makers, each in makers.rs or engine.rs. */
 const RUST_TESTS = [
@@ -54,7 +54,7 @@ function functionOf(app, name) {
   return app.slice(start, end < 0 ? undefined : start + 1 + end);
 }
 
-test('the list holds five makers, with Microsoft picked first', () => {
+test('the list holds eight makers, with Microsoft picked first', () => {
   const engine = read(ENGINE);
   const catalog = engine.slice(engine.indexOf('const CATALOG'), engine.indexOf('];', engine.indexOf('const CATALOG')));
   const makers = [...new Set([...catalog.matchAll(/maker: "([^"]+)"/g)].map((found) => found[1]))];
@@ -94,12 +94,13 @@ test('a first run shows a box for each maker, and the last one stays', () => {
   // Brad, 2026-11-17: "I think the user can pick one or more at install with
   // microsoft default".
   const app = read(APP);
-  const pick = app.slice(app.indexOf('<fieldset class="makers-pick"'), app.indexOf('</fieldset>'));
+  const start = app.indexOf('<fieldset class="makers-pick" :disabled="makersLocked">');
+  const pick = start < 0 ? '' : app.slice(start, app.indexOf('</fieldset>', start));
   assert.ok(pick, 'the first run has lost its makers');
   for (const part of [
     ':disabled="makersLocked"',
     'Show models from',
-    'v-for="maker in makers"',
+    'v-for="maker in pickMakers"',
     'type="checkbox"',
     ':checked="maker.picked"',
     ':disabled="maker.picked && !canRemove(makers, maker.name)"',
@@ -107,7 +108,8 @@ test('a first run shows a box for each maker, and the last one stays', () => {
   ]) {
     assert.ok(pick.includes(part), `the first run's makers have lost ${part}`);
   }
-  const after = app.slice(app.indexOf('</fieldset>'), app.indexOf('<p v-if="!gate" class="gate-ask">', app.indexOf('</fieldset>')));
+  const end = app.indexOf('</fieldset>', start);
+  const after = app.slice(end, app.indexOf('<p v-if="!gate" class="gate-ask">', end));
   assert.ok(after.includes('<p v-if="makersNote" class="small" role="alert">{{ makersNote }}</p>'), 'the first run hides why a pick was refused');
 });
 

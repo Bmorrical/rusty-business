@@ -21,9 +21,12 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tokio::sync::watch;
 
+use crate::courier::Courier;
 use crate::gate::{Gate, LanGate};
+use crate::installs::{self, Installs};
 use crate::makers::Makers;
 use crate::outside::{self, Outside};
+use crate::rig::{self, Rig};
 use crate::vision;
 
 pub const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080/v1";
@@ -123,16 +126,16 @@ pub(crate) fn client() -> Result<reqwest::Client, String> {
 // Which models are offered
 // ---------------------------------------------------------------------------
 
-struct CatalogEntry {
+pub(crate) struct CatalogEntry {
     /// Lowercase text the engine's model id must contain.
     needle: &'static str,
-    name: &'static str,
-    maker: &'static str,
-    license: &'static str,
-    context: u32,
+    pub(crate) name: &'static str,
+    pub(crate) maker: &'static str,
+    pub(crate) license: &'static str,
+    pub(crate) context: u32,
     /// True for a model that reads pictures as well as words. It runs on the
     /// picture engine (`vision.rs`), never on the chat engine.
-    pictures: bool,
+    pub(crate) pictures: bool,
 }
 
 /// The allow-list. A model the engine holds that is not here is never shown
@@ -180,6 +183,14 @@ const CATALOG: &[CatalogEntry] = &[
         pictures: false,
     },
     CatalogEntry {
+        needle: "gemma-4-31b",
+        name: "Gemma 4 31B",
+        maker: "Google",
+        license: "Apache 2.0",
+        context: 262_144,
+        pictures: false,
+    },
+    CatalogEntry {
         needle: "llama-3.1-8b-instruct",
         name: "Llama 3.1 8B",
         maker: "Meta",
@@ -187,12 +198,166 @@ const CATALOG: &[CatalogEntry] = &[
         context: 131_072,
         pictures: false,
     },
+    CatalogEntry {
+        needle: "qwen3.8-27b",
+        name: "Qwen3.8 27B",
+        maker: "Alibaba",
+        license: "Apache 2.0",
+        context: 262_144,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "glm-4.7-flash",
+        name: "GLM-4.7 Flash",
+        maker: "Z.ai",
+        license: "MIT",
+        context: 202_752,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "ministral-3-14b-instruct",
+        name: "Ministral 3 14B",
+        maker: "Mistral AI",
+        license: "Apache 2.0",
+        context: 262_144,
+        pictures: false,
+    },
 ];
+
+/// The next-step models: ten bigger models for a computer with more memory,
+/// makers based in the United States first. Brad, 2026-12-01: "I want RB to
+/// add some \"next step\" models, in app it would show \"you are missing the
+/// following capabilities to run this\" and pick the next 10, us first but not
+/// exclusive". They are on the list like any other model, so one that is on
+/// the disk answers in a chat, and `nextsteps.rs` says what each needs.
+const NEXT_STEPS: &[CatalogEntry] = &[
+    CatalogEntry {
+        needle: "gpt-oss-120b",
+        name: "gpt-oss 120B",
+        maker: "OpenAI",
+        license: "Apache 2.0",
+        context: 131_072,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "llama-4-scout",
+        name: "Llama 4 Scout",
+        maker: "Meta",
+        license: "Llama 4 Community License",
+        context: 10_485_760,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "nemotron-3.5-bolt-74b",
+        name: "Nemotron 3.5 Bolt 74B",
+        maker: "NVIDIA",
+        license: "OpenMDW 1.1",
+        context: 262_144,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "nemotron-3.5-super-vl-120b",
+        name: "Nemotron 3.5 Super VL 120B",
+        maker: "NVIDIA",
+        license: "OpenMDW 1.1",
+        context: 1_048_576,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "inkling-2-mini",
+        name: "Inkling 2 Mini",
+        maker: "Thinking Machines Lab",
+        license: "Apache 2.0",
+        context: 1_048_576,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "hermes-4-70b",
+        name: "Hermes 4 70B",
+        maker: "Nous Research",
+        license: "Llama 3.1 Community License",
+        context: 131_072,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "qwen3.8-flash-next",
+        name: "Qwen3.8 Flash Next",
+        maker: "Alibaba",
+        license: "Qwen Community License 1.0",
+        context: 262_144,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "glm-4.5-air",
+        name: "GLM-4.5 Air",
+        maker: "Z.ai",
+        license: "MIT",
+        context: 131_072,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "devstral-2-123b",
+        name: "Devstral 2 123B",
+        maker: "Mistral AI",
+        license: "Modified MIT License",
+        context: 262_144,
+        pictures: false,
+    },
+    CatalogEntry {
+        needle: "falcon-h1-34b",
+        name: "Falcon-H1 34B",
+        maker: "TII",
+        license: "Falcon LLM License",
+        context: 262_144,
+        pictures: false,
+    },
+];
+
+/// Where each maker on the list is based, which the page shows beside it and
+/// lets the person filter by. Brad, 2026-11-25: "put in the country of origin
+/// and it's filterable", so the "user can easily see what is us and what is
+/// not".
+const COUNTRIES: &[(&str, &str)] = &[
+    ("Microsoft", "United States"),
+    ("OpenAI", "United States"),
+    ("NVIDIA", "United States"),
+    ("Google", "United States"),
+    ("Meta", "United States"),
+    ("Alibaba", "China"),
+    ("Z.ai", "China"),
+    ("Mistral AI", "France"),
+    ("Thinking Machines Lab", "United States"),
+    ("Nous Research", "United States"),
+    ("TII", "United Arab Emirates"),
+];
+
+/// Where a maker on the list is based, or nothing for a maker not on it.
+pub fn country_of(maker: &str) -> Option<&'static str> {
+    COUNTRIES
+        .iter()
+        .find(|(name, _)| *name == maker)
+        .map(|(_, country)| *country)
+}
+
+/// Every model on the list: the first models, then the next-step models.
+fn entries() -> impl Iterator<Item = &'static CatalogEntry> {
+    CATALOG.iter().chain(NEXT_STEPS)
+}
+
+/// The next-step models, in the list's order.
+pub(crate) fn next_steps() -> &'static [CatalogEntry] {
+    NEXT_STEPS
+}
+
+/// True for a next-step model, by its name on the list.
+pub fn is_next_step(name: &str) -> bool {
+    NEXT_STEPS.iter().any(|entry| entry.name == name)
+}
 
 /// The makers on the list, in the list's order, each once.
 pub fn makers() -> Vec<&'static str> {
     let mut makers: Vec<&'static str> = Vec::new();
-    for entry in CATALOG {
+    for entry in entries() {
         if !makers.contains(&entry.maker) {
             makers.push(entry.maker);
         }
@@ -202,8 +367,7 @@ pub fn makers() -> Vec<&'static str> {
 
 /// A maker's models on the list, each with its license.
 pub fn models_by(maker: &str) -> Vec<(&'static str, &'static str)> {
-    CATALOG
-        .iter()
+    entries()
         .filter(|entry| entry.maker == maker)
         .map(|entry| (entry.name, entry.license))
         .collect()
@@ -211,8 +375,7 @@ pub fn models_by(maker: &str) -> Vec<(&'static str, &'static str)> {
 
 /// The license of a model on the list, by its name.
 pub fn license_of(name: &str) -> Option<&'static str> {
-    CATALOG
-        .iter()
+    entries()
         .find(|entry| entry.name == name)
         .map(|entry| entry.license)
 }
@@ -233,20 +396,18 @@ pub fn reads_pictures(id: &str) -> bool {
 
 /// True when the model, by its name on the list, reads pictures.
 pub fn reads_pictures_by_name(name: &str) -> bool {
-    CATALOG
-        .iter()
-        .any(|entry| entry.name == name && entry.pictures)
+    entries().any(|entry| entry.name == name && entry.pictures)
 }
 
-fn catalog_entry(id: &str) -> Option<&'static CatalogEntry> {
+pub(crate) fn catalog_entry(id: &str) -> Option<&'static CatalogEntry> {
     let lower = id.to_lowercase();
-    CATALOG.iter().find(|entry| lower.contains(entry.needle))
+    entries().find(|entry| lower.contains(entry.needle))
 }
 
 /// The engine's models that are on the list, in the list's order.
 pub fn allowed_models(ids: &[String]) -> Vec<ModelInfo> {
     let mut found = Vec::new();
-    for entry in CATALOG {
+    for entry in entries() {
         for id in ids {
             if id.to_lowercase().contains(entry.needle)
                 && !found.iter().any(|model: &ModelInfo| &model.id == id)
@@ -795,6 +956,18 @@ async fn run_chat(
     cancel: &mut watch::Receiver<bool>,
     emit: impl FnMut(ChatEvent),
 ) -> Result<ChatDone, String> {
+    run_chat_keyed(base, request, None, cancel, emit).await
+}
+
+/// One chat on an engine at `base`, with the key a server on the rig asks
+/// for (`rig.rs`) sent as a Bearer header when there is one.
+pub(crate) async fn run_chat_keyed(
+    base: &str,
+    request: &ChatRequest,
+    key: Option<&str>,
+    cancel: &mut watch::Receiver<bool>,
+    emit: impl FnMut(ChatEvent),
+) -> Result<ChatDone, String> {
     checked_request(request)?;
     let body = serde_json::json!({
         "model": request.model,
@@ -803,10 +976,13 @@ async fn run_chat(
         "stream_options": { "include_usage": true },
         "max_tokens": request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
     });
-    let sending = client()?
+    let mut sending = client()?
         .post(format!("{base}/chat/completions"))
-        .json(&body)
-        .send();
+        .json(&body);
+    if let Some(key) = key {
+        sending = sending.bearer_auth(key);
+    }
+    let sending = sending.send();
     let response = tokio::select! {
         _ = cancel.changed() => return Ok(ChatDone { stopped: true, ..ChatDone::default() }),
         response = sending => response.map_err(|_| "The engine is not answering.".to_string())?,
@@ -960,30 +1136,124 @@ pub(crate) async fn read_stream<B: AsRef<[u8]>, E>(
     Ok(done)
 }
 
-#[tauri::command]
-pub async fn chat_stream(
-    chats: tauri::State<'_, Chats>,
-    gate: tauri::State<'_, Gate>,
-    lan: tauri::State<'_, LanGate>,
-    outside: tauri::State<'_, Outside>,
-    chat_id: String,
-    request: ChatRequest,
-    on_event: Channel<ChatEvent>,
+/// The models a courier app may ask (`courier.rs`): on the chat engine, from
+/// the makers picked, not switched off, and none that reads pictures, since a
+/// courier app sends words only.
+pub(crate) async fn courier_models(
+    lan: &LanGate,
+    makers: &Makers,
+    off: &[String],
+) -> Result<Vec<String>, String> {
+    let status = for_makers(status_at(base_url(), lan).await, makers);
+    if !status.reachable {
+        return Err(status
+            .error
+            .unwrap_or_else(|| "The engine is not answering.".to_string()));
+    }
+    Ok(status
+        .models
+        .into_iter()
+        .filter(|model| !off.contains(&model.id) && !reads_pictures(&model.id))
+        .map(|model| model.id)
+        .collect())
+}
+
+/// A courier app's question, put to the chat engine on this computer or on
+/// the LAN, in its turn like any other. It never goes to an engine outside.
+pub(crate) async fn courier_ask(
+    lan: &LanGate,
+    chats: &Chats,
+    model: &str,
+    before: &[(String, String)],
+    question: &str,
+    stopped: &mut watch::Receiver<bool>,
+    emit: impl FnMut(ChatEvent),
 ) -> Result<ChatDone, String> {
-    let (stop, mut stopped) = watch::channel(false);
-    chats
-        .stops
-        .lock()
-        .map_err(|_| "Could not start the chat.".to_string())?
-        .insert(chat_id.clone(), stop);
-    let result = if outside::is_outside(&request.model) && vision::has_pictures(&request.messages) {
+    let base = base_url()?;
+    let words = |role: &str, content: &str| ChatMessage {
+        role: role.to_string(),
+        content: content.to_string(),
+        images: Vec::new(),
+    };
+    let mut messages: Vec<ChatMessage> = before
+        .iter()
+        .map(|(role, content)| words(role, content))
+        .collect();
+    messages.push(words("user", question));
+    let request = ChatRequest {
+        model: model.to_string(),
+        messages,
+        max_tokens: None,
+    };
+    chat_on_engine(&base, lan, chats, &request, stopped, emit).await
+}
+
+/// A runner's slice, put to the chat engine on this computer or on the LAN.
+/// The runner's clock starts only once it holds the turn, so time spent
+/// waiting behind another model never counts against it (`runners.rs`).
+pub(crate) async fn runner_ask(
+    lan: &LanGate,
+    chats: &Chats,
+    request: &ChatRequest,
+    cut_off: Option<Duration>,
+    stopped: &mut watch::Receiver<bool>,
+    emit: impl FnMut(ChatEvent),
+) -> Result<crate::runners::Timed, String> {
+    let base = base_url()?;
+    let ask = async {
+        let Some(_turn) = wait_for_turn(&chats.turn, stopped).await else {
+            return Ok(crate::runners::Timed::stopped());
+        };
+        crate::runners::timed(cut_off, run_chat(&base, request, stopped, emit)).await
+    };
+    if is_remote(&base) {
+        lan.run(ask).await
+    } else {
+        ask.await
+    }
+}
+
+/// The installs paired, and the circuit breaker they go behind.
+pub(crate) struct Others<'a> {
+    pub installs: &'a Installs,
+    pub breaker: Gate,
+}
+
+/// Where a chat goes: an engine outside this computer, a server on the rig,
+/// another install, or the engine here or on the LAN in its turn.
+#[allow(clippy::too_many_arguments)]
+async fn route(
+    chats: &Chats,
+    gate: &Gate,
+    lan: &LanGate,
+    outside: &Outside,
+    rig: &Rig,
+    others: &Others<'_>,
+    request: &ChatRequest,
+    stopped: &mut watch::Receiver<bool>,
+    emit: impl FnMut(ChatEvent),
+) -> Result<ChatDone, String> {
+    if outside::is_outside(&request.model) && vision::has_pictures(&request.messages) {
         // A picture never leaves this computer.
         Err(vision::STAYS_HERE.to_string())
     } else if outside::is_outside(&request.model) {
         // An engine outside this computer waits for no turn here.
-        outside::run_chat(&gate, &outside, &request, &mut stopped, |event| {
-            let _ = on_event.send(event);
-        })
+        outside::run_chat(gate, outside, request, stopped, emit).await
+    } else if rig::is_rig(&request.model) {
+        // A server on the rig holds its own model, so it waits for no turn
+        // here either, and many answer at once.
+        rig::run_chat(lan, rig, request, stopped, emit).await
+    } else if installs::is_install(&request.model) {
+        // Another install answers with its own engine, so it waits for no
+        // turn here; it takes its turn there.
+        installs::run_chat(
+            lan,
+            &others.breaker,
+            others.installs,
+            request,
+            stopped,
+            emit,
+        )
         .await
     } else {
         // A model that reads pictures answers on the picture engine, on this
@@ -994,15 +1264,49 @@ pub async fn chat_stream(
             base_url()
         };
         match base {
-            Ok(base) => {
-                chat_on_engine(&base, &lan, &chats, &request, &mut stopped, |event| {
-                    let _ = on_event.send(event);
-                })
-                .await
-            }
+            Ok(base) => chat_on_engine(&base, lan, chats, request, stopped, emit).await,
             Err(error) => Err(error),
         }
-    };
+    }
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn chat_stream(
+    chats: tauri::State<'_, Chats>,
+    gate: tauri::State<'_, Gate>,
+    lan: tauri::State<'_, LanGate>,
+    outside: tauri::State<'_, Outside>,
+    rig: tauri::State<'_, Rig>,
+    installs: tauri::State<'_, Installs>,
+    courier: tauri::State<'_, Courier>,
+    chat_id: String,
+    request: ChatRequest,
+    on_event: Channel<ChatEvent>,
+) -> Result<ChatDone, String> {
+    let (stop, mut stopped) = watch::channel(false);
+    chats
+        .stops
+        .lock()
+        .map_err(|_| "Could not start the chat.".to_string())?
+        .insert(chat_id.clone(), stop);
+    let result = route(
+        &chats,
+        &gate,
+        &lan,
+        &outside,
+        &rig,
+        &Others {
+            installs: &installs,
+            breaker: courier.breaker(),
+        },
+        &request,
+        &mut stopped,
+        |event| {
+            let _ = on_event.send(event);
+        },
+    )
+    .await;
     if let Ok(mut map) = chats.stops.lock() {
         map.remove(&chat_id);
     }
@@ -1178,13 +1482,18 @@ mod tests {
             "mlx-community/Llama-3.1-8B-Instruct-4bit",
             "mlx-community/Qwen3-30B-A3B-4bit",
             "mlx-community/gemma-4-26b-a4b-it-4bit",
+            "mlx-community/Mistral-Small-3.2-24B-Instruct-2506-4bit",
+            "mlx-community/Qwen3.8-27B-4bit",
         ]
         .iter()
         .map(|id| id.to_string())
         .collect();
         let models = allowed_models(&ids);
         let makers: Vec<&str> = models.iter().map(|model| model.maker.as_str()).collect();
-        assert_eq!(makers, ["Microsoft", "OpenAI", "NVIDIA", "Google", "Meta"]);
+        assert_eq!(
+            makers,
+            ["Microsoft", "OpenAI", "NVIDIA", "Google", "Meta", "Alibaba"]
+        );
         let names: Vec<&str> = models.iter().map(|model| model.name.as_str()).collect();
         assert_eq!(
             names,
@@ -1193,16 +1502,15 @@ mod tests {
                 "gpt-oss 20B",
                 "Nemotron 3.5 Lightning",
                 "Gemma 4 26B",
-                "Llama 3.1 8B"
+                "Llama 3.1 8B",
+                "Qwen3.8 27B"
             ]
         );
-        // Only the model named on the list: not an older Gemma, and no model
-        // from a maker that is not on it.
-        assert!(
-            models
-                .iter()
-                .all(|model| !model.id.contains("gemma-3") && !model.id.contains("Qwen"))
-        );
+        // Only the model named on the list: not an older Gemma or Qwen, and
+        // not another model of a maker on it.
+        assert!(models.iter().all(|model| !model.id.contains("gemma-3")
+            && !model.id.contains("Qwen3-30B")
+            && !model.id.contains("Mistral-Small")));
     }
 
     // Brad, 2026-11-17: "user can pick google, gemini, meta from the app if
@@ -1212,25 +1520,112 @@ mod tests {
     fn the_list_names_each_maker_once_with_each_models_license() {
         assert_eq!(
             makers(),
-            ["Microsoft", "OpenAI", "NVIDIA", "Google", "Meta"]
+            [
+                "Microsoft",
+                "OpenAI",
+                "NVIDIA",
+                "Google",
+                "Meta",
+                "Alibaba",
+                "Z.ai",
+                "Mistral AI",
+                "Thinking Machines Lab",
+                "Nous Research",
+                "TII"
+            ]
         );
         assert_eq!(
             models_by("Microsoft"),
             [("Phi-4", "MIT"), ("Phi-3.5 Vision", "MIT")]
         );
-        assert_eq!(models_by("OpenAI"), [("gpt-oss 20B", "Apache 2.0")]);
+        assert_eq!(
+            models_by("OpenAI"),
+            [
+                ("gpt-oss 20B", "Apache 2.0"),
+                ("gpt-oss 120B", "Apache 2.0")
+            ]
+        );
         assert_eq!(
             models_by("NVIDIA"),
-            [("Nemotron 3.5 Lightning", "OpenMDW 1.1")]
+            [
+                ("Nemotron 3.5 Lightning", "OpenMDW 1.1"),
+                ("Nemotron 3.5 Bolt 74B", "OpenMDW 1.1"),
+                ("Nemotron 3.5 Super VL 120B", "OpenMDW 1.1")
+            ]
         );
-        assert_eq!(models_by("Google"), [("Gemma 4 26B", "Apache 2.0")]);
+        assert_eq!(
+            models_by("Google"),
+            [("Gemma 4 26B", "Apache 2.0"), ("Gemma 4 31B", "Apache 2.0")]
+        );
         assert_eq!(
             models_by("Meta"),
-            [("Llama 3.1 8B", "Llama 3.1 Community License")]
+            [
+                ("Llama 3.1 8B", "Llama 3.1 Community License"),
+                ("Llama 4 Scout", "Llama 4 Community License")
+            ]
         );
+        assert_eq!(
+            models_by("Alibaba"),
+            [
+                ("Qwen3.8 27B", "Apache 2.0"),
+                ("Qwen3.8 Flash Next", "Qwen Community License 1.0")
+            ]
+        );
+        assert_eq!(
+            models_by("Z.ai"),
+            [("GLM-4.7 Flash", "MIT"), ("GLM-4.5 Air", "MIT")]
+        );
+        assert_eq!(
+            models_by("Mistral AI"),
+            [
+                ("Ministral 3 14B", "Apache 2.0"),
+                ("Devstral 2 123B", "Modified MIT License")
+            ]
+        );
+        assert_eq!(
+            models_by("Thinking Machines Lab"),
+            [("Inkling 2 Mini", "Apache 2.0")]
+        );
+        assert_eq!(
+            models_by("Nous Research"),
+            [("Hermes 4 70B", "Llama 3.1 Community License")]
+        );
+        assert_eq!(models_by("TII"), [("Falcon-H1 34B", "Falcon LLM License")]);
         assert_eq!(models_by("Acme"), []);
         assert_eq!(license_of("Gemma 4 26B"), Some("Apache 2.0"));
         assert_eq!(license_of("Gemma 3 27B"), None);
+    }
+
+    // Brad, 2026-11-25: "8.5 brings it, who makes it (country of origin)",
+    // "put in the country of origin and it's filterable", and "user can
+    // easily see what is us and what is not". Then, 2026-11-28, the country
+    // is "Where it's based (Recommended)".
+    #[test]
+    fn every_maker_on_the_list_says_where_it_is_based() {
+        for maker in makers() {
+            assert!(
+                country_of(maker).is_some(),
+                "{maker} says where it is based"
+            );
+        }
+        let named: Vec<&str> = COUNTRIES.iter().map(|(maker, _)| *maker).collect();
+        assert_eq!(named, makers(), "each maker on the list once, and no other");
+        for maker in [
+            "Microsoft",
+            "OpenAI",
+            "NVIDIA",
+            "Google",
+            "Meta",
+            "Thinking Machines Lab",
+            "Nous Research",
+        ] {
+            assert_eq!(country_of(maker), Some("United States"), "{maker}");
+        }
+        assert_eq!(country_of("TII"), Some("United Arab Emirates"));
+        assert_eq!(country_of("Alibaba"), Some("China"));
+        assert_eq!(country_of("Z.ai"), Some("China"));
+        assert_eq!(country_of("Mistral AI"), Some("France"));
+        assert_eq!(country_of("Acme"), None);
     }
 
     #[test]
@@ -1296,7 +1691,11 @@ mod tests {
                 "gpt-oss 20B",
                 "Nemotron 3.5 Lightning",
                 "Gemma 4 26B",
-                "Llama 3.1 8B"
+                "Gemma 4 31B",
+                "Llama 3.1 8B",
+                "Qwen3.8 27B",
+                "GLM-4.7 Flash",
+                "Ministral 3 14B"
             ]
         );
     }
@@ -1591,6 +1990,110 @@ mod tests {
             );
             drop(second_stop);
         });
+    }
+
+    // Brad, 2026-11-24: "many models at once on the LAN". Each server on the
+    // rig holds its own model, so a rig model waits for no turn here.
+    #[test]
+    fn a_rig_model_answers_while_a_model_here_holds_the_turn() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            while let Ok(read) = stream.read(&mut buffer) {
+                if read == 0 {
+                    return;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                let text = String::from_utf8_lossy(&request).to_lowercase();
+                let Some(end) = text.find("\r\n\r\n") else {
+                    continue;
+                };
+                let length = text[..end]
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length:"))
+                    .and_then(|value| value.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                if request.len() >= end + 4 + length {
+                    break;
+                }
+            }
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+                  data: {\"choices\":[{\"delta\":{\"content\":\"from the rig\"}}]}\n\n\
+                  data: [DONE]\n\n",
+            );
+        });
+
+        let place = std::env::temp_dir().join(format!("rusty-engine-rig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&place);
+        std::fs::create_dir_all(&place).unwrap();
+        let lan = LanGate::new(place.join("lan-gate"));
+        lan.gate().set(true).unwrap();
+        let outside = Outside::new(place.join("outside.json"));
+        let rig = Rig::new(place.join("rig.json"));
+        rig.save(&rig::Plan {
+            cards: vec![rig::Card {
+                name: "Card one".to_string(),
+                memory_gb: 96.0,
+                ..rig::Card::default()
+            }],
+            helper: None,
+            models: vec![rig::RigModel {
+                name: "Phi".to_string(),
+                address,
+                model: "phi-4-q4".to_string(),
+                shares: vec![rig::Share {
+                    card: 0,
+                    percent: 50,
+                }],
+                ..rig::RigModel::default()
+            }],
+        })
+        .unwrap();
+        let chats = Chats::default();
+        let request = ChatRequest {
+            model: "rig:m1".to_string(),
+            messages: vec![ChatMessage {
+                role: "user".to_string(),
+                content: "Hello?".to_string(),
+                images: Vec::new(),
+            }],
+            max_tokens: None,
+        };
+        let done = tauri::async_runtime::block_on(async {
+            let _held = chats.turn.lock().await;
+            let (_stop, mut stopped) = watch::channel(false);
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                route(
+                    &chats,
+                    &Gate::at(false),
+                    &lan,
+                    &outside,
+                    &rig,
+                    &Others {
+                        installs: &crate::installs::Installs::new(place.join("installs.json")),
+                        breaker: Gate::at(false),
+                    },
+                    &request,
+                    &mut stopped,
+                    |_| {},
+                ),
+            )
+            .await
+            .expect("the rig model waited for the turn here")
+        });
+        assert_eq!(done.unwrap().answer, "from the rig");
+        std::fs::remove_dir_all(&place).unwrap();
     }
 
     /// Needs the engine running with Phi-4 on hand: `cargo test -- --ignored`.
