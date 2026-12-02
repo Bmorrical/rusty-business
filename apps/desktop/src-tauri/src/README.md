@@ -10,6 +10,7 @@ The desktop app's Rust code.
 | `engine.rs`   | The engine adapter: finds the model engine on this computer, filters its models to the allowed list, names the models on the disk that the engine does not list, says whether this window started the engine that answers, streams a chat, and separates thinking from the answer |
 | `models.rs`   | The models already on this computer: reads the folder the engine reads, the Hugging Face cache on a Mac or the app's own models folder on Windows and Linux, and reports the app's models that are whole there |
 | `starter.rs`  | The engine's start: when no engine answers, finds the engine's program on this computer and starts it, `mlx_lm.server` on a Mac and llama.cpp's `llama-server` on Windows and Linux |
+| `engine_install.rs` | The engine's install, on Windows: one click brings llama.cpp's `llama-server` from its releases on GitHub into the app's own data folder, for a copy of the app that carries no engine. Uninstall moves it to the Recycle Bin |
 | `vision.rs`   | The picture engine: `mlx_vlm.server` on a Mac, on its own loopback port, for a model that reads pictures. A picture is refused for an outside engine and for a model that cannot read it |
 | `downloads.rs` | The models' download: on a first run, brings the model picked from Hugging Face into the models folder the engine reads |
 | `makers.rs`   | The model makers picked: Microsoft until the person picks others, and always one |
@@ -29,6 +30,7 @@ The desktop app's Rust code.
 | `rules.rs`    | The orchestrator's rules: the checks the Workflow applies to every move of a slice, coded here, each with its toggle, and the runner's time limit, kept for this account alone. It also moves a slice on a board, as you, once the rules allow it |
 | `runners.rs`  | The runners: a slice handed to a model on this computer, the network, or the rig, with the rules checked before and after, the clock that stops it at its time limit, one runner a slice, and its work kept beside the board |
 | `update.rs`   | The notice of a new version: asks GitHub for the newest release, opens this system's file in the browser, and installs it when its signature matches |
+| `picker.rs`   | The system's own picker, on Windows: Windows' own dialog for the files that go with a message, a project's folder, and a picture to check. A Mac's picker is AppleScript's, asked beside each command |
 
 Three rules live in `gate.rs`, each with tests:
 
@@ -60,7 +62,7 @@ Three more live in `models.rs`, each with tests:
   stopped part way, or a GGUF model missing one of its parts, is not counted.
   A projector or a draft model alone is not a model.
 
-Five more live in `starter.rs`, each with tests:
+Six more live in `starter.rs`, each with tests:
 
 - The whole plan is checked before anything starts: the program, a model for
   it to serve, the port, and a place for its log.
@@ -69,9 +71,33 @@ Five more live in `starter.rs`, each with tests:
 - Asking twice changes nothing. There is one engine at most.
 - The app stops only an engine it started, and only when the app quits. It
   asks the engine to stop first, and stops whatever the engine started with it.
+- On Windows, an engine the app started ends when the app's process ends,
+  however it ends: a quit, a crash, Task Manager, or an installer that closes
+  the app. The engine runs in a job that only the app holds, and the system
+  ends the engine, and whatever it started, when the app is gone. So no
+  engine is left to hold its own files open, or its port. Where Windows will
+  not make the job, the engine still starts, and stops when the app quits.
 - `llama-server` is started on 127.0.0.1, offline, one model at a time, with
   the app's models folder, no chat page of its own, and none of its settings
   taken from the app's own.
+
+Six more live in `engine_install.rs`, each with tests:
+
+- The engine is downloaded only when the person asks, through the WAN gate,
+  from llama.cpp's own releases on GitHub, at the one release pinned there:
+  the file the Windows installer carries. A redirect is followed only to
+  GitHub's own file hosts, and no proxy, account, token, or cookie is used.
+- Its size and SHA-256 are checked as it arrives, and a mismatch throws the
+  whole download away.
+- Only plain files with plain names leave the archive, up to a size, so
+  nothing is written outside the engine's folder.
+- It is put together in the app's own downloads folder and moves into the
+  app's own data folder whole, only where nothing is there yet.
+- One download at a time: it takes the turn a model's download takes, the
+  same Cancel stops it, and so does turning the gate off.
+- Uninstall moves its folder to the Recycle Bin, after stopping an engine
+  this window started. Nothing is deleted, and only Windows is offered any
+  of it.
 
 Six more live in `downloads.rs`, each with tests:
 
@@ -262,6 +288,17 @@ Five more live in `runners.rs`, each with tests:
   runner writes a slice at a time.
 - The work is kept beside the board, never in its file, cut to 64 KB, and
   readable by its owner only.
+
+Four more live in `picker.rs`, each with tests:
+
+- The picker only names what was chosen. It opens no file, reads none, and
+  writes none: the command that asked does that, as it does for a file
+  dropped on the window.
+- Only a real file or folder comes back, by its full path.
+- Cancel is an empty answer, never an error.
+- Where no picker can be shown, the command that asked says what to do
+  instead: drop the files, type the folder's path, or drop the picture.
+
 An engine the app starts listens on this computer only, is told to stay
 offline, and is never asked to log what is typed. A stack the app starts
 has its front door on this computer only, and its passwords are made on its

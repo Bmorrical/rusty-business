@@ -34,6 +34,7 @@ use tauri::ipc::Channel;
 
 use crate::downloads::{self, DownloadReport, Downloads, Pinned, PinnedFile, Progress};
 use crate::gate::Gate;
+use crate::picker;
 use crate::uninstall;
 
 /// What the page calls it.
@@ -99,7 +100,7 @@ pub struct Status {
     /// The download, in bytes.
     pub bytes: u64,
     pub caution: &'static str,
-    /// Whether the page can offer the system's own picker: a Mac, for now.
+    /// Whether the page can offer the system's own picker: a Mac or Windows.
     /// A dropped picture works everywhere.
     pub picker: bool,
 }
@@ -110,7 +111,7 @@ fn status_of(check: &PictureCheck) -> Status {
         installed: check.installed(),
         bytes: WEIGHTS_BYTES,
         caution: CAUTION,
-        picker: cfg!(target_os = "macos"),
+        picker: picker::HERE,
     }
 }
 
@@ -205,15 +206,18 @@ pub async fn score_picture(
 }
 
 /// The system's own picker, for one picture. Gives back nothing when the
-/// person closes it.
+/// person closes it. A Mac shows AppleScript's, and Windows its own, through
+/// `picker.rs`.
 #[tauri::command]
-pub async fn pick_picture() -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+pub async fn pick_picture(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    let owner = picker::owner(&window);
+    tauri::async_runtime::spawn_blocking(move || {
         if !cfg!(target_os = "macos") {
-            return Err(
-                "Choosing a picture needs a Mac for now. Drop the picture here instead."
-                    .to_string(),
-            );
+            return picker::pick(picker::Ask::Picture, owner)
+                .map(picker::one)
+                .ok_or_else(|| {
+                    "Could not open the picker. Drop the picture here instead.".to_string()
+                });
         }
         let script = "return POSIX path of (choose file with prompt \"Pick a picture to check\" \
                       of type {\"public.jpeg\", \"public.png\", \"org.webmproject.webp\"})";

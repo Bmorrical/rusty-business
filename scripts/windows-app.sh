@@ -18,9 +18,14 @@
 # computers. The installer maker Tauri fetches and checks itself, and keeps it
 # in this account's local app data folder.
 #
-# The installer carries no model engine yet. The app starts llama.cpp's
-# llama-server when it finds it on the computer, and otherwise the window
-# says so.
+# The installer carries the engine: llama.cpp's `llama-server.exe`, the Vulkan
+# build from llama.cpp's own releases, pinned below by checksum. That build
+# holds a part for each kind of processor and picks one as it starts, and it
+# runs on the processor alone where the computer has no Vulkan. Beside it go
+# the three Microsoft C++ libraries it needs, copied from the build tools, so
+# a Windows that never had them installed still starts it. The app starts the
+# engine from the installer's folder, and looks on the computer only when the
+# folder lacks it.
 #
 # Safe to run again: what is already fetched and still matches its pin is
 # kept.
@@ -43,6 +48,8 @@ RUSTUP=1.29.3
 RUSTUP_SHA256=38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db
 NODE=22.23.3
 NODE_SHA256=2b0ff57b049cda1bbcea2240eec20467018713c1efe1f7360c2681859b90ed71
+LLAMA_TAG=b12590
+LLAMA_SHA256=4f11b151fb05e7e0b068893094e8db2406f9a258b3018020d2167c21322803b4
 
 EXE=Rusty-Business-windows-x64-setup.exe
 DESKTOP=apps/desktop
@@ -126,15 +133,52 @@ npm_config_cache=$(cygpath -w "$WORK/tools/npm-cache")
 npm_config_userconfig=$(cygpath -w "$WORK/tools/npmrc")
 export npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false
 
+# --- The engine: llama.cpp's llama-server, pinned by checksum ----------------
+
+rm -rf "$TAURI/engine"
+mkdir -p "$TAURI/engine"
+fetch "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG/llama-$LLAMA_TAG-bin-win-vulkan-x64.zip" "$LLAMA_SHA256" llama-server.zip
+# Windows' own tar reads a .zip; Git Bash has no unzip.
+"$SYSTEM/tar.exe" -xf "$(cygpath -w "$WORK/downloads/llama-server.zip")" -C "$(cygpath -w "$TAURI/engine")"
+[ -f "$TAURI/engine/llama-server.exe" ] || fail "The llama.cpp download holds no llama-server.exe."
+
+# --- The engine's runtime: Microsoft's C++ libraries --------------------------
+
+# llama-server is built with Microsoft's C++ tools and needs three of their
+# runtime libraries. Windows has them only once some program has installed
+# them, so the engine carries its own, beside it. They are read from the
+# build tools this script already needs, which keep copies meant to go out
+# with a program, and nothing there is changed. With more than one set of
+# tools, the newest runtime is taken. Folder 42 is Windows' own number for
+# the folder that holds the build tools' installer.
+vswhere="$(cygpath -u -F 42)/Microsoft Visual Studio/Installer/vswhere.exe"
+[ -f "$vswhere" ] || fail "The build needs Microsoft's C++ build tools, and found no vswhere.exe."
+runtime=$("$vswhere" -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 \
+  -find 'VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll' | tr -d '\r' | sort -V | tail -n 1)
+[ -n "$runtime" ] || fail "Microsoft's C++ build tools hold no runtime to carry. Add their C++ redistributable part."
+runtime=$(dirname "$(cygpath -u "$runtime")")
+for library in msvcp140.dll vcruntime140.dll vcruntime140_1.dll; do
+  [ -f "$runtime/$library" ] || fail "Microsoft's C++ build tools hold no $library."
+  cp "$runtime/$library" "$TAURI/engine/$library"
+done
+
 # --- The installer ----------------------------------------------------------
 
 APP=$(node -p "require('./$TAURI/tauri.conf.json').productName")
 VERSION=$(node -p "require('./$TAURI/tauri.conf.json').version")
 
-(cd "$DESKTOP" && { [ -d node_modules ] || npm ci; } && npm run tauri -- build --bundles nsis)
+(cd "$DESKTOP" && { [ -d node_modules ] || npm ci; } && npm run tauri -- build --bundles nsis --config src-tauri/windows-bundle.json)
 
 built="$TAURI/target/release/bundle/nsis/${APP}_${VERSION}_x64-setup.exe"
 [ -f "$built" ] || fail "Tauri made no $built."
+# The engine, and the libraries it needs, must be in what Tauri packed, or the
+# app would start none. Tauri puts what the installer carries beside the
+# program it built.
+packed="$TAURI/target/release/engine"
+[ -f "$packed/llama-server.exe" ] || fail "Tauri left no llama-server.exe for the installer."
+for library in llama-server-impl.dll ggml-base.dll ggml-cpu-x64.dll msvcp140.dll vcruntime140.dll vcruntime140_1.dll; do
+  [ -f "$packed/$library" ] || fail "Tauri left llama-server.exe without $library."
+done
 rm -f "$WORK/$EXE" "$WORK/$EXE.sha256"
 cp "$built" "$WORK/$EXE"
 # Written out by hand: Git Bash's sha256sum marks the name with a *, and the

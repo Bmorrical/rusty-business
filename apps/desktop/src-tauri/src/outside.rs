@@ -68,6 +68,14 @@ const MOST_BYTES: usize = 1_000_000;
 const PATH_MOST: usize = 4096;
 const KEY_FILE_MOST: u64 = 1024;
 
+/// How a whole path starts on this system, as the message that asks for one
+/// says it. Windows takes none that starts with `/`: with no drive, it would
+/// read the path from wherever the app was started.
+#[cfg(windows)]
+const WHOLE_START: &str = r"a drive such as C:\ or with ~\";
+#[cfg(not(windows))]
+const WHOLE_START: &str = "/ or ~/";
+
 /// A key's length, from the shortest to the longest taken. OpenAI's project
 /// keys run past 160 characters.
 const KEY_SHORTEST: usize = 20;
@@ -323,7 +331,7 @@ impl Engine {
 
     fn whole_path(self) -> String {
         format!(
-            "Give the whole path to the file that holds your {} key, starting with / or ~/, not the key itself.",
+            "Give the whole path to the file that holds your {} key, starting with {WHOLE_START}, not the key itself.",
             self.maker()
         )
     }
@@ -1507,6 +1515,61 @@ pub fn remove_outside(
 
 #[cfg(test)]
 mod tests {
+    // Brad, 2026-11-28: "wide support for win 10, 11". A key's path is whole
+    // on Windows when it starts with a drive, a share, or the home folder.
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_whole_path_starts_with_a_drive_a_share_or_the_home_folder() {
+        for (given, whole) in [
+            (
+                r"C:\Users\me\.config\xai\key",
+                r"C:\Users\me\.config\xai\key",
+            ),
+            (r" D:/keys/xai ", "D:/keys/xai"),
+            (r"\\server\share\xai-key", r"\\server\share\xai-key"),
+        ] {
+            assert_eq!(
+                checked_path(Engine::Xai, given).unwrap(),
+                PathBuf::from(whole),
+                "{given}"
+            );
+        }
+        if let Some(home) = home() {
+            for given in [r"~\.config\xai\key", "~/.config/xai/key"] {
+                let path = checked_path(Engine::Xai, given).unwrap();
+                assert!(path.is_absolute() && path.starts_with(&home), "{given}");
+            }
+        }
+        // No drive, so not whole: Windows would read these from wherever the
+        // app was started.
+        for given in [
+            "/keys/xai",
+            r"\keys\xai",
+            r"keys\xai",
+            "C:xai-key",
+            "xai-key",
+        ] {
+            assert_eq!(
+                checked_path(Engine::Xai, given).unwrap_err(),
+                Engine::Xai.whole_path(),
+                "{given}"
+            );
+        }
+        // The message that refuses one says how a whole path starts here, and
+        // never to start with /, which was just refused.
+        let message = Engine::Xai.whole_path();
+        assert_eq!(
+            message,
+            r"Give the whole path to the file that holds your xAI key, starting with a drive such as C:\ or with ~\, not the key itself."
+        );
+        assert!(!message.contains("with /"), "{message}");
+        // What it names is taken.
+        assert!(checked_path(Engine::Xai, r"C:\xai-key").is_ok());
+        if home().is_some() {
+            assert!(checked_path(Engine::Xai, r"~\xai-key").is_ok());
+        }
+    }
+
     // Brad, 2026-11-17: "user can add their outside inference, start with
     // Grok and Grok ai. user adds it manually, they will need to provide or
     // specify a path to a key, now, the Rusty Business™ can query Grok for the
@@ -1533,6 +1596,17 @@ mod tests {
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
         folder
+    }
+
+    /// The made-up key paths in `text`, as this system writes a whole path.
+    /// They are spelled `/keys/...`, which is whole on a Mac and Linux. On
+    /// Windows a whole path starts with a drive.
+    fn on_this_system(text: &str) -> String {
+        if cfg!(windows) {
+            text.replace("/keys/", "C:/keys/")
+        } else {
+            text.to_string()
+        }
     }
 
     /// A key file holding `text`, kept to this account.
@@ -1686,9 +1760,16 @@ mod tests {
                 engine.whole_path()
             );
         }
+        // The message says how a whole path starts on this system.
+        #[cfg(not(windows))]
         assert_eq!(
             OPENAI.whole_path(),
             "Give the whole path to the file that holds your OpenAI key, starting with / or ~/, not the key itself."
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            OPENAI.whole_path(),
+            r"Give the whole path to the file that holds your OpenAI key, starting with a drive such as C:\ or with ~\, not the key itself."
         );
         assert!(
             !place.join("outside.json").exists(),
@@ -1696,9 +1777,10 @@ mod tests {
         );
         assert!(outside.statuses().iter().all(|status| !status.added));
         // A whole path, or one from the home folder, is taken.
+        let whole = on_this_system("/keys/xai-key");
         assert_eq!(
-            checked_path(XAI, " /Users/me/.config/xai-key ").unwrap(),
-            PathBuf::from("/Users/me/.config/xai-key")
+            checked_path(XAI, &format!(" {whole} ")).unwrap(),
+            PathBuf::from(&whole)
         );
         if let Some(home) = home() {
             assert_eq!(
@@ -3392,14 +3474,14 @@ mod tests {
         // A file kept before GPT came along still reads.
         fs::write(
             &file,
-            r#"{"xai":{"keyPath":"/keys/xai","models":[{"id":"grok-4.7"}]}}"#,
+            on_this_system(r#"{"xai":{"keyPath":"/keys/xai","models":[{"id":"grok-4.7"}]}}"#),
         )
         .unwrap();
         let kept = Outside::new(file.clone()).lock().clone();
         assert_eq!(
             kept.xai,
             Kept {
-                key_path: Some(PathBuf::from("/keys/xai")),
+                key_path: Some(PathBuf::from(on_this_system("/keys/xai"))),
                 models: found("grok-4.7")
             }
         );
@@ -3409,10 +3491,10 @@ mod tests {
         // Only each engine's own models, each once, are kept.
         fs::write(
             &file,
-            r#"{"xai":{"keyPath":"relative/key","models":[{"id":"grok-4.7","context":1},{"id":"grok-4.7"},{"id":"../x"},{"id":"phi-4"},{"id":"gpt-5"}]},
+            on_this_system(r#"{"xai":{"keyPath":"relative/key","models":[{"id":"grok-4.7","context":1},{"id":"grok-4.7"},{"id":"../x"},{"id":"phi-4"},{"id":"gpt-5"}]},
                "openai":{"keyPath":"/keys/openai","models":[{"id":"gpt-5"},{"id":"grok-4.7"},{"id":"gpt-image-1"},{"id":"gpt-5"}]},
                "anthropic":{"keyPath":"/keys/anthropic","models":[{"id":"claude-opus-5-5","context":1000000},{"id":"gpt-5"},{"id":"claude-opus-5-5"},{"id":"claude-<b>"}]},
-               "google":{"keyPath":"/keys/google","models":[{"id":"gemini-3.5-flash","context":1048576},{"id":"gpt-5"},{"id":"gemini-3.5-flash"},{"id":"gemini-<b>"},{"id":"gemini-2.5-flash-image"}]}}"#,
+               "google":{"keyPath":"/keys/google","models":[{"id":"gemini-3.5-flash","context":1048576},{"id":"gpt-5"},{"id":"gemini-3.5-flash"},{"id":"gemini-<b>"},{"id":"gemini-2.5-flash-image"}]}}"#),
         )
         .unwrap();
         let kept = Outside::new(file.clone()).lock().clone();
@@ -3429,14 +3511,14 @@ mod tests {
         assert_eq!(
             kept.openai,
             Kept {
-                key_path: Some(PathBuf::from("/keys/openai")),
+                key_path: Some(PathBuf::from(on_this_system("/keys/openai"))),
                 models: found("gpt-5")
             }
         );
         assert_eq!(
             kept.anthropic,
             Kept {
-                key_path: Some(PathBuf::from("/keys/anthropic")),
+                key_path: Some(PathBuf::from(on_this_system("/keys/anthropic"))),
                 models: vec![Found {
                     id: "claude-opus-5-5".into(),
                     context: 1_000_000
@@ -3446,7 +3528,7 @@ mod tests {
         assert_eq!(
             kept.google,
             Kept {
-                key_path: Some(PathBuf::from("/keys/google")),
+                key_path: Some(PathBuf::from(on_this_system("/keys/google"))),
                 models: vec![Found {
                     id: "gemini-3.5-flash".into(),
                     context: 1_048_576

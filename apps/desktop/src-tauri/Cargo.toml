@@ -1,6 +1,6 @@
 [package]
 name = "rusty-business"
-version = "0.8.6"
+version = "0.8.7"
 description = "A desktop window for models that run on this computer"
 edition = "2024"
 license = "MIT"
@@ -71,9 +71,19 @@ keyring = "4.2"
 # The key's 32 random bytes, from the system. Already built for other crates.
 getrandom = "0.3"
 
-# Windows has no system OpenSSL, so SQLCipher builds its own copy there.
+# Windows only.
+# - rusqlite: Windows has no system OpenSSL, so SQLCipher builds its own copy
+#   there.
+# - windows-sys: an engine the app starts runs in a job (starter.rs), so the
+#   system ends it when the app's process ends, however that happens.
+# - windows: the system's own file and folder picker (picker.rs), shown from
+#   inside the app.
+# windows-sys and windows are Microsoft's own bindings, at the versions Tauri,
+# tokio, and trash already use, so each is built once.
 [target.'cfg(windows)'.dependencies]
 rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
+windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

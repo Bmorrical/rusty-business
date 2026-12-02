@@ -1,4 +1,10 @@
-# Git on Windows can change line endings on checkout, and Git Bash cannot run
-# a script whose lines end that way. The Release workflow runs
-# scripts/windows-app.sh on Windows, so every shell script stays as it is.
+# Git on Windows can change line endings on checkout. Every text file stays
+# as it is in the repository, so Windows reads the same bytes a Mac and Linux
+# do. The app's Rust tests need that: they read its sources as text and look
+# for plain line endings.
+* text=auto eol=lf
+
+# Git Bash cannot run a script whose lines end the Windows way. The Release
+# workflow runs scripts/windows-app.sh on Windows, so a shell script is
+# always text, and stays as it is.
 *.sh text eol=lf

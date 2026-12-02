@@ -25,7 +25,7 @@ wrong and what fixed it. It credits you by name unless you ask me not to.
 
 ## What is covered
 
-The app's version is 0.8.6. Its downloads, for a Mac, for Windows, and for
+The app's version is 0.8.7. Its downloads, for a Mac, for Windows, and for
 Linux, are on the newest release on GitHub, built from `main`. Fixes go into `main`,
 then into a new release, and only `main` and the newest release are
 covered.
@@ -79,6 +79,14 @@ I want to hear about:
   up to a size. It installs that file only when its signature matches the
   public key built into the app, and `latest.json` names that version and
   that file. Otherwise it installs nothing and says why.
+- On Windows, a copy of the app that carries no engine can install one. It
+  downloads nothing until you click Install, and only while the WAN gate is
+  on. Then it fetches one file from llama.cpp's releases on github.com, the
+  file the installer carries. It follows a redirect only to GitHub's own
+  file hosts, over https, sends no account, token, or cookie, and keeps the
+  file only when its size and SHA-256 are the ones pinned in the app. Only
+  plain files with plain names are unpacked, into the app's own data folder,
+  and Uninstall moves them to the Recycle Bin.
 - A web search goes out only once you switch it on in Settings, where it
   starts off, and only while the outbound gate is on. It goes over https to
   one of two fixed addresses: Brave Search's API, `api.search.brave.com`,

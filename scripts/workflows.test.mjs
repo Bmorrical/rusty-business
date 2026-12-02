@@ -344,7 +344,7 @@ test('the gate runs on every pull request, on each push to main, on request, and
 test('the gate is green only when every other job is green', () => {
   const jobs = jobsOf(workflow('gate.yml'));
   const others = jobs.map((job) => job.id).filter((id) => id !== 'gate');
-  assert.deepEqual(others, ['services', 'desktop', 'e2e']);
+  assert.deepEqual(others, ['services', 'desktop', 'desktop-windows', 'e2e']);
 
   const gate = jobs.find((job) => job.id === 'gate');
   assert.match(gate.body, /^ {4}if: always\(\)$/m, 'the gate job must run even when a job fails');
@@ -689,6 +689,101 @@ test('the gate runs every test there is, so a release waits on all of them', () 
   assert.deepEqual(runs.desktop, [tools, 'make test-desktop']);
   for (const command of ['scripts/bootstrap.sh', 'make test-live', 'make e2e']) {
     assert.ok(runs.e2e.includes(command), `the end-to-end job does not run ${command}`);
+  }
+});
+
+// The desktop job runs on a Mac, so it never compiles the app's code marked
+// for Windows alone (`#[cfg(windows)]`). Release builds the Windows installer
+// from main, and a mistake in that code would show only then. So the gate
+// checks the app's Rust on Windows too, with the commands of make
+// test-desktop. It leaves out the page tests, which are the same on every
+// system.
+test("the gate checks the desktop app's Rust on Windows too, with the commands make test-desktop runs", () => {
+  const gate = jobsOf(workflow('gate.yml'));
+  const job = gate.find((each) => each.id === 'desktop-windows');
+  assert.ok(job, 'the gate has no desktop-windows job');
+
+  // The same Windows that Release builds the installer on.
+  const machine = (body) => /^ {4}runs-on: (\S+)$/m.exec(body)?.[1];
+  assert.equal(machine(job.body), 'windows-2025');
+  assert.equal(
+    machine(job.body),
+    machine(jobsOf(workflow('release.yml')).find((each) => each.id === 'windows').body),
+    'the gate checks on another Windows than Release builds on',
+  );
+
+  // What make test-desktop runs: the page's part first, then each Rust
+  // command, in the folder make moves to.
+  const makefile = readFileSync(path.join(REPO, 'Makefile'), 'utf8');
+  const [page, ...rust] = target(makefile, 'test-desktop').commands.map((command) => /^cd (\S+) && (.+)$/.exec(command));
+  assert.ok(page && rust.length === 3 && rust.every(Boolean), 'make test-desktop no longer moves to a folder for each command');
+  const steps = [
+    { folder: page[1], command: 'npm ci && npm run build' },
+    ...rust.map(([, folder, command]) => ({ folder, command })),
+  ];
+
+  // The same Rust tools as the Mac's job, then those commands and nothing else.
+  const tools = runsOf(withoutComments(gate.find((each) => each.id === 'desktop').body))[0];
+  assert.deepEqual(
+    runsOf(withoutComments(job.body)),
+    [tools, ...steps.map((step) => step.command)],
+    'the Windows job runs anything but the page build and the Rust checks of make test-desktop',
+  );
+  // Each in Git Bash, the shell Release runs its script in and a person
+  // builds in, and each in a step of its own: make is not a given on Windows.
+  assert.ok(job.body.includes(`        shell: bash\n        run: ${tools}\n`), 'the Rust tools are not installed in Git Bash');
+  for (const { folder, command } of steps) {
+    assert.ok(
+      job.body.includes(`        shell: bash\n        working-directory: ${folder}\n        run: ${command}\n`),
+      `"${command}" does not run in Git Bash, in ${folder}`,
+    );
+  }
+
+  // Windows builds its own OpenSSL, for the boards' database, and its setup
+  // needs Strawberry Perl: Git Bash's Perl lacks Locale::Maketext::Simple.
+  // The job hands every step the same Perl scripts/windows-app.sh uses.
+  assert.match(
+    readFileSync(path.join(REPO, 'apps/desktop/src-tauri/Cargo.toml'), 'utf8'),
+    /^\[target\.'cfg\(windows\)'\.dependencies\]\nrusqlite = \{[^}\n]*"bundled-sqlcipher-vendored-openssl"/m,
+    'Windows no longer builds its own OpenSSL, so the job needs no Perl',
+  );
+  const script = readFileSync(path.join(REPO, 'scripts/windows-app.sh'), 'utf8');
+  const perl = /^perl_exe=\/c\/(\S+)$/m.exec(script)?.[1];
+  assert.ok(perl, 'scripts/windows-app.sh no longer names its Perl');
+  assert.ok(
+    job.body.includes(`    env:\n      OPENSSL_SRC_PERL: C:\\${perl.replaceAll('/', '\\')}\n    steps:\n`),
+    'the Windows job does not give OpenSSL Strawberry Perl, the one scripts/windows-app.sh uses',
+  );
+});
+
+// Git on Windows changes a text file's line endings on checkout, unless
+// .gitattributes says otherwise. The app's Rust tests read its sources as
+// text and look for "\n", and Release builds the Windows installer from the
+// same files, so every checkout holds the bytes the repository does.
+test('every text file checks out with plain line endings, on Windows too', () => {
+  const rules = readFileSync(path.join(REPO, '.gitattributes'), 'utf8')
+    .split('\n')
+    .filter((line) => line.trim() && !line.startsWith('#'));
+  assert.equal(rules[0], '* text=auto eol=lf', '.gitattributes does not start by keeping every text file at LF');
+  for (const rule of rules) {
+    assert.doesNotMatch(rule, /crlf/i, `.gitattributes: "${rule}" checks a file out with Windows line endings`);
+  }
+
+  // Git's own word on each file: what it holds in the repository, and the
+  // rule it checks the file out by.
+  const kept = execFileSync('git', ['ls-files', '--eol'], { cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => /^i\/(\S*)\s+w\/\S*\s+attr\/(.*?)\s*\t(.*)$/.exec(line));
+  assert.ok(kept.length > 0 && kept.every(Boolean), 'git no longer says how each file is kept');
+  for (const [, inRepository, rule, file] of kept) {
+    assert.ok(
+      ['lf', 'none', '-text'].includes(inRepository),
+      `${file} is in the repository with Windows line endings`,
+    );
+    if (inRepository !== '-text') {
+      assert.match(rule, /^text(=auto)? eol=lf$/, `${file} could check out with Windows line endings`);
+    }
   }
 });
 

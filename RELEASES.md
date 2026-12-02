@@ -14,7 +14,23 @@ alone. A release that is out is never changed, so their notes are here.
 
 No version went out as 0.1.0, 0.4.0, or 0.8.2.
 
+## 0.8.7
+
+**New**
+
+- **An engine for Windows.** The Windows installer now carries its model engine, llama.cpp's `llama-server`, so there is nothing else to install. It uses a graphics card through Vulkan where the computer has one that can, and the processor alone where it has none, and it runs on older processors too. The three Microsoft C++ libraries it needs come with it.
+- **Install the engine in one click.** A copy on Windows that carries no engine, such as one run from source, offers Install the engine at the foot of the side and on the Installers page under Engine. With the WAN gate on, one click downloads the same pinned file from llama.cpp's releases on GitHub, checks it, and unpacks it for the app to start. Uninstall moves it to the Recycle Bin.
+- **Choose files and folders on Windows.** The paperclip, a project's Choose..., and the picture check's Choose a picture now open Windows' own picker, as they open the Mac's on a Mac. Before, Windows was told to drop the files or type the folder's path. Dropping and typing still work.
+
+**Fixed**
+
+- **Folder paths on Windows.** A project's folder tools now show a path with forward slashes on Windows too, so a model can hand it back as it was shown.
+- **The engine ends with the app on Windows.** Before, the engine stopped only on a clean quit. Ended any other way, by Task Manager, a crash, or an installer, the app left the engine running, holding its files and port 8080. Now Windows ends the engine when the app ends, however it ends.
+- **The key path message on Windows.** When an outside engine's key path is not whole, Windows is now told to start it with a drive such as C:\ or with ~\, not with / or ~/.
+
 ## 0.8.6
+
+Released 2026-12-01.
 
 **New**
 

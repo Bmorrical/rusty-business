@@ -20,11 +20,28 @@ around it and no "just this once".
 | ---------- | ------- | ------------------------------------------------------------------------- |
 | `services` | Linux   | `make test-services` (format, lint, unit tests) and `make test-repo`      |
 | `desktop`  | macOS   | `make test-desktop` (page tests, page build, and format, lint, and tests for the app's Rust) |
+| `desktop-windows` | Windows | The page build, then format, lint, and tests for the app's Rust: the commands of `make test-desktop`, without the page tests |
 | `e2e`      | Linux   | `scripts/bootstrap.sh`, then `make test-live` and `make e2e` against the whole stack in Docker |
-| `gate`     | Linux   | Green only when the three above are green. This is the one result to read |
+| `gate`     | Linux   | Green only when the four above are green. This is the one result to read |
 
-Each job runs the same `make` command a person runs, so a red job can be
-reproduced on any computer with the same command.
+Each job but `desktop-windows` runs the same `make` command a person runs,
+so a red job can be reproduced on any computer with the same command.
+
+`desktop-windows` is there because the app holds code for Windows alone,
+which a Mac never compiles. Release builds the Windows installer from
+`main`, so without this job a mistake in that code would show only at
+release time. `make` is not a given on Windows, so the job runs the commands
+of `make test-desktop` one by one, in Git Bash: `npm ci` and `npm run build`
+in `apps/desktop`, then `cargo fmt --check`,
+`cargo clippy --all-targets --locked -- -D warnings`, and
+`cargo test --locked` in `apps/desktop/src-tauri`. It leaves out the page
+tests, which are the same on every system. A red step can be reproduced on a
+Windows computer with the same line.
+
+Git on Windows can change a text file's line endings on checkout, and the
+app's Rust tests read its sources as text. `.gitattributes` keeps every text
+file as the repository holds it, so the Windows jobs, here and in Release,
+read the same files the others do.
 
 ## What Deploy publishes
 
@@ -171,7 +188,9 @@ The gate then judges what actually landed on `main`.
   Only the `updater` job's one step is handed the Tauri key. No other secret
   is used.
 
-`scripts/workflows.test.mjs` checks these rules, that every job in
+`scripts/workflows.test.mjs` checks these rules, that the gate checks the
+app's Rust on Windows with the commands `make test-desktop` runs, that
+every text file checks out with plain line endings, that every job in
 `deploy.yml` and `release.yml` waits for the gate, that Deploy builds each
 kind of image on its own kind of computer before it joins them, and that
 Release builds the Mac app on a Mac with `make dmg`, the Windows

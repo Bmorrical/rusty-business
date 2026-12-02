@@ -594,7 +594,16 @@ mod tests {
         let error = checked_path("BSAabcdefghijklmnopqrstuvwxyz123").unwrap_err();
         assert!(!error.contains("BSAabc"));
         assert!(checked_path("").is_err());
+        // A whole path is taken. On Windows it starts with a drive, and one
+        // with none is refused: Windows would read it from wherever the app
+        // was started.
+        #[cfg(not(windows))]
         assert!(checked_path("/Users/me/.config/brave/key").is_ok());
+        #[cfg(windows)]
+        {
+            assert!(checked_path(r"C:\Users\me\.config\brave\key").is_ok());
+            assert!(checked_path("/Users/me/.config/brave/key").is_err());
+        }
     }
 
     #[test]

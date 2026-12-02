@@ -31,6 +31,7 @@ const RELEASES = 'https://github.com/Bmorrical/rusty-business/releases';
  * beginning if possible". Their notes stay.
  */
 const OUT = {
+  '0.8.6': '2026-12-01',
   '0.8.5': '2026-11-25',
   '0.8.4': '2026-11-22',
   '0.8.3': '2026-11-21',

@@ -21,6 +21,9 @@ import {
   dayLabel,
   downloaded,
   downloadLine,
+  engineInstallButton,
+  engineInstallLine,
+  offersEngineInstall,
   firstRunOffers,
   changeLines,
   findToolCall,
@@ -407,6 +410,12 @@ const heicSaved = computed(() => heicConfirmation(heicList.value));
 // the Installers page. A score lives here, on the page, and nowhere else; it
 // is cleared each time the page opens.
 const PICTURE_CHECK = "picture-check";
+// The engine's install: what `downloading` holds while it runs, what Rust
+// says of it, and the line under it. Only Windows is offered one, and only
+// in a copy of the app that carries no engine.
+const ENGINE_INSTALL = "engine-install";
+const engineInstall = ref(null);
+const engineNote = ref("");
 // "allow all 3 models" with "Phi-3.5 now, rest later": listed, not offered.
 const PICTURE_MODELS_COMING = [
   { name: "Phi-4-multimodal", maker: "Microsoft", license: "MIT" },
@@ -1146,6 +1155,7 @@ async function openPage(name) {
   await readOutside();
   await readOff();
   if (name === "installers") await readPictureCheck();
+  if (name === "installers") await readEngineInstall();
 }
 
 /** Back to the chat. */
@@ -1978,6 +1988,61 @@ async function uninstallPictureCheck() {
   }
 }
 
+/** Whether this copy of the app can install an engine, and whether it has. */
+async function readEngineInstall() {
+  if (!inApp) return;
+  try {
+    engineInstall.value = await invoke("engine_install_status");
+  } catch {
+    engineInstall.value = null;
+  }
+}
+
+/**
+ * Brad, 2026-11-28: "ensure user gets a 1 click install options in the app
+ * too for the default support". Install downloads llama.cpp's engine through
+ * the WAN gate, and the app then starts it; Cancel is the same Cancel as a
+ * model's.
+ */
+async function installEngine() {
+  if (downloading.value || !gate.value) return;
+  downloading.value = ENGINE_INSTALL;
+  progress.value = { done: 0, total: engineInstall.value?.bytes ?? 0 };
+  engineNote.value = "";
+  const channel = new Channel();
+  channel.onmessage = (update) => {
+    progress.value = update;
+  };
+  try {
+    const report = await invoke("install_engine", { onProgress: channel });
+    if (report.stopped) engineNote.value = "The download of the engine stopped, and none of it was kept.";
+  } catch (error) {
+    engineNote.value = String(error);
+  } finally {
+    downloading.value = "";
+    progress.value = null;
+    stopping.value = false;
+    await readEngineInstall();
+    checkEngine();
+  }
+}
+
+/** Uninstall moves the engine's folder to the Recycle Bin. Nothing is deleted. */
+async function uninstallEngine() {
+  askUninstall.value = "";
+  if (downloading.value || busy.value) return;
+  engineNote.value = "";
+  try {
+    await invoke("uninstall_engine");
+    engineNote.value = uninstalledLine("The engine", uninstallPlace.value);
+  } catch (error) {
+    engineNote.value = String(error);
+  } finally {
+    await readEngineInstall();
+    checkEngine();
+  }
+}
+
 /** The system's own picker, for one picture to check. */
 async function pickPicture() {
   pictureNote.value = "";
@@ -2445,6 +2510,8 @@ onMounted(async () => {
   } catch {
     // No webview to listen to.
   }
+  // Whether this copy can install an engine, for the footer's one click.
+  readEngineInstall();
   await Promise.all([checkEngine(), refreshSessions(), refreshProjects(), loadMemory()]);
   focusComposer();
 });
@@ -2633,6 +2700,26 @@ onBeforeUnmount(() => {
           <p v-if="!lanEngine" class="quiet small">{{ onDiskLine(engine.onDisk) }}</p>
           <p v-if="starting" class="quiet small">Starting the engine...</p>
           <p v-if="!starting && startNote" class="small">{{ startNote }}</p>
+          <div v-if="!lanEngine && !starting && offersEngineInstall(engineInstall)" class="engine-install">
+            <p v-if="downloading === ENGINE_INSTALL" id="engine-install" class="quiet small">
+              {{ stopping ? "Stopping..." : `Installing the engine: ${smallDownloadLine(progress)}` }}
+            </p>
+            <p v-else id="engine-install" class="quiet small">
+              {{ gate ? "One click brings llama.cpp's engine onto this computer." : "Turn on the WAN gate, below, then install the engine in one click." }}
+            </p>
+            <button v-if="downloading === ENGINE_INSTALL" class="wide" type="button" :disabled="stopping" @click="cancelDownload">Cancel</button>
+            <button
+              v-else
+              class="wide"
+              type="button"
+              aria-describedby="engine-install"
+              :disabled="!gate || Boolean(downloading)"
+              @click="installEngine"
+            >
+              {{ engineInstallButton(engineInstall) }}
+            </button>
+            <p v-if="engineNote" class="small" role="alert">{{ engineNote }}</p>
+          </div>
           <p v-if="handStart" class="quiet small">To start it yourself:</p>
           <code v-if="handStart" class="hint">{{ engine.startHint }}</code>
           <button
@@ -2842,6 +2929,7 @@ onBeforeUnmount(() => {
             <span class="tabs-label" aria-hidden="true">Installers</span>
             <button type="button" :class="{ here: page === 'installers' && installersTab === 'pictures' }" @click="openTab('installers', 'pictures')">Pictures</button>
             <button type="button" :class="{ here: page === 'installers' && installersTab === 'check' }" @click="openTab('installers', 'check')">Picture check</button>
+            <button type="button" :class="{ here: page === 'installers' && installersTab === 'engine' }" @click="openTab('installers', 'engine')">Engine</button>
             <button type="button" :class="{ here: page === 'installers' && installersTab === 'outside' }" @click="openTab('installers', 'outside')">Outside engines</button>
             <span class="tabs-label" aria-hidden="true">Tools</span>
             <button type="button" :class="{ here: page === 'utilities' }" @click="openTab('utilities')">Utilities</button>
@@ -2989,6 +3077,69 @@ onBeforeUnmount(() => {
             </li>
           </ul>
           <p v-if="pictureNote" class="small" role="alert">{{ pictureNote }}</p>
+          </div>
+
+          <div v-else-if="installersTab === 'engine'" class="settings-pane">
+          <h3>Engine</h3>
+          <p class="quiet">
+            The engine is the program that runs a model on this computer, and the app's download carries it. A copy on
+            Windows that carries none can install llama.cpp's here in one click. Nothing downloads until you press
+            Install, and Uninstall moves it to the Recycle Bin.
+          </p>
+          <p v-if="engineInstall && !engineInstall.supported" class="gate-ask">
+            <span>On this system the app carries its engine, so there is nothing to install.</span>
+          </p>
+          <template v-else>
+            <p v-if="!gate && offersEngineInstall(engineInstall)" class="gate-ask">
+              <span>Turn on the WAN gate to install the engine.</span>
+              <button type="button" :disabled="gateBusy" @click="setGate(true)">Turn on the WAN gate</button>
+            </p>
+            <ul class="offers" aria-label="Engine">
+              <li class="offer">
+                <span class="offer-text">
+                  <span class="offer-name">llama.cpp <span v-if="engineInstall" class="quiet small">release {{ engineInstall.release }}</span></span>
+                  <span class="quiet small">{{ engineInstallLine(engineInstall) }}</span>
+                </span>
+                <template v-if="downloading === ENGINE_INSTALL">
+                  <span class="offer-progress">
+                    <progress
+                      :value="progress?.total ? downloaded(progress) : undefined"
+                      max="1"
+                      aria-label="How much of the engine has downloaded"
+                    ></progress>
+                    <span class="quiet small">{{ stopping ? "Stopping..." : smallDownloadLine(progress) }}</span>
+                  </span>
+                  <button type="button" :disabled="stopping" @click="cancelDownload">Cancel</button>
+                </template>
+                <template v-else-if="engineInstall?.installed && askUninstall === ENGINE_INSTALL">
+                  <span class="ask-uninstall small">{{ uninstallAsk("the engine", { trash: uninstallPlace?.trash }) }}</span>
+                  <button class="link" type="button" aria-label="Yes, move the engine" :disabled="busy || Boolean(downloading)" @click="uninstallEngine">
+                    Yes
+                  </button>
+                  <button class="link" type="button" @click="askUninstall = ''">No</button>
+                </template>
+                <button
+                  v-else-if="engineInstall?.installed"
+                  type="button"
+                  aria-label="Uninstall the engine"
+                  :disabled="busy || Boolean(downloading)"
+                  @click="askUninstall = ENGINE_INSTALL"
+                >
+                  Uninstall
+                </button>
+                <button
+                  v-else-if="offersEngineInstall(engineInstall)"
+                  type="button"
+                  aria-label="Install the engine"
+                  :disabled="!gate || Boolean(downloading)"
+                  @click="installEngine"
+                >
+                  Install
+                </button>
+              </li>
+            </ul>
+            <p v-if="engineNote" class="small" role="alert">{{ engineNote }}</p>
+          </template>
           </div>
 
           <div v-else class="settings-pane">
@@ -4738,6 +4889,11 @@ kbd {
   font-family: var(--mono);
   font-size: 0.7rem;
   letter-spacing: 0.04em;
+}
+
+/* The engine's one-click install lays out as the footer's other lines do. */
+.engine-install {
+  display: contents;
 }
 
 .engine button.wide {

@@ -13,6 +13,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::picker;
 use crate::projects::Projects;
 
 /// Folders that are built, fetched, or kept by tools, never read through.
@@ -104,11 +105,14 @@ pub fn inside(root: &Path, relative: &str) -> Result<PathBuf, String> {
 }
 
 fn shown(root: &Path, path: &Path) -> String {
+    // A path is shown with forward slashes on every system. A model writes
+    // the paths it was shown back in a tool call's JSON, where a Windows
+    // backslash would start an escape.
     let relative = path
         .strip_prefix(root)
         .unwrap_or(path)
         .to_string_lossy()
-        .to_string();
+        .replace(std::path::MAIN_SEPARATOR, "/");
     if relative.is_empty() {
         ".".to_string()
     } else {
@@ -497,12 +501,16 @@ pub fn workspace_tool(
     run(&root, &call)
 }
 
-/// The system's own folder picker. Empty when the person cancels.
+/// The system's own folder picker. Empty when the person cancels. A Mac
+/// shows AppleScript's, and Windows its own, through `picker.rs`.
 #[tauri::command]
-pub async fn pick_folder() -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+pub async fn pick_folder(window: tauri::WebviewWindow) -> Result<String, String> {
+    let owner = picker::owner(&window);
+    tauri::async_runtime::spawn_blocking(move || {
         if !cfg!(target_os = "macos") {
-            return Err("Type the folder's path.".to_string());
+            return picker::pick(picker::Ask::Folder, owner)
+                .map(|picked| picker::one(picked).unwrap_or_default())
+                .ok_or_else(|| "Type the folder's path.".to_string());
         }
         let output = std::process::Command::new("/usr/bin/osascript")
             .args([

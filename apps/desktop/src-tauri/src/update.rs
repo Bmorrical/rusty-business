@@ -661,7 +661,7 @@ fn release_file(update: &Update, file: &str) -> Result<reqwest::Url, String> {
 /// True for an https address on github.com or GitHub's own file hosts, with
 /// no account in it and no port of its own. A file host's address carries a
 /// signed query, which is let through.
-fn from_github(url: &reqwest::Url) -> bool {
+pub(crate) fn from_github(url: &reqwest::Url) -> bool {
     FILE_HOSTS.iter().any(|host| https_on(url, host))
 }
 
@@ -673,7 +673,7 @@ fn may_follow(next: &reqwest::Url, followed: usize) -> bool {
 
 /// Redirects for a file's download: only to GitHub's own hosts, and only a
 /// few.
-fn file_redirects() -> reqwest::redirect::Policy {
+pub(crate) fn file_redirects() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|attempt| {
         if may_follow(attempt.url(), attempt.previous().len()) {
             attempt.follow()

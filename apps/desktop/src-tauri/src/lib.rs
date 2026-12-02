@@ -5,6 +5,7 @@ mod courier;
 mod deactivated;
 mod downloads;
 mod engine;
+mod engine_install;
 mod gate;
 mod handshake;
 mod installs;
@@ -12,6 +13,7 @@ mod makers;
 mod models;
 mod nextsteps;
 mod outside;
+mod picker;
 mod picture;
 mod projects;
 mod remote;
@@ -69,6 +71,9 @@ pub fn run() {
                     .and_then(|exe| starter::resource_folder(&exe, name))
             });
             starter::use_resource_folder(resource);
+            // An engine installed from the app, for a copy that carries none.
+            starter::use_installed_folder(Some(engine_install::folder_in(&data)));
+            app.manage(engine_install::EngineInstall::new(&data));
             app.manage(sessions::Store::new(data.join("sessions")));
             app.manage(projects::Projects::new(
                 data.join("projects"),
@@ -140,6 +145,9 @@ pub fn run() {
             engine::stop_chat,
             starter::start_engine,
             starter::free_memory,
+            engine_install::engine_install_status,
+            engine_install::install_engine,
+            engine_install::uninstall_engine,
             vision::picture_engine_status,
             vision::start_picture_engine,
             vision::read_picture,

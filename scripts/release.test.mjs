@@ -209,16 +209,16 @@ test('a release asks once whether the tag is there, then makes it at this commit
   assert.deepEqual(result.calls[1], createOf(TAG, VERSION, notes, dist));
 
   // What a person reads on the release page. Brad, 2026-11-19: "add an
-  // engine to linux and windows distro's." The app starts llama.cpp's
-  // llama-server there once it is installed, so the notes say so, and no
-  // longer that the app has no engine.
+  // engine to linux and windows distro's." Both downloads carry llama.cpp's
+  // llama-server now, so the notes say so, and no longer that Windows has
+  // no engine.
   for (const words of [
     `Rusty Business™ ${VERSION}, for a Mac, for Windows, and for Linux.`,
     'On a Mac with Apple silicon and macOS 14 or later, with its model engine inside:',
     `Download ${DMG}, open it, and drag Rusty Business™ to Applications.`,
     'It is not signed yet, so macOS stops it',
     'Privacy & Security, and choose Open Anyway.',
-    "On 64-bit Windows 10 or 11. The installer carries no model engine yet: the app starts llama.cpp's llama-server when it finds it on this computer, and otherwise the window opens and says so.",
+    "On 64-bit Windows 10 or 11, with its model engine inside: llama.cpp's llama-server, the Vulkan build pinned by checksum, which runs on the processor alone where a computer has no Vulkan.",
     `Download ${EXE} and open it.`,
     'It is not signed yet, so Windows may stop it the first time: choose More info, then Run anyway.',
     `    shasum -a 256 -c ${DMG}.sha256`,

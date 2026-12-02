@@ -773,12 +773,48 @@ impl Drop for Running<'_> {
     }
 }
 
+/// The one turn at downloading, held by something the app fetches another way
+/// than a model: the engine, in `engine_install.rs`. The turn is given back
+/// when this is dropped, however the work ends.
+pub(crate) struct Turn<'a> {
+    _running: Running<'a>,
+    /// Told when Cancel is pressed, or when the WAN gate is turned off.
+    pub cancel: watch::Receiver<bool>,
+    /// A folder of the app's own to put the download together in. `clear`
+    /// throws away whatever is left there.
+    pub staged: PathBuf,
+}
+
 impl Downloads {
     pub fn new(staging: PathBuf) -> Self {
         Self {
             staging,
             running: Mutex::new(None),
         }
+    }
+
+    /// Takes the one turn at downloading, or none while a download is
+    /// running. What stopped part way before is thrown away first. `name`
+    /// names the folder the download is put together in.
+    pub(crate) fn turn(&self, name: &str) -> Option<Turn<'_>> {
+        let cancel = {
+            let mut slot = self.slot();
+            if slot.is_some() {
+                return None;
+            }
+            let (sender, receiver) = watch::channel(false);
+            *slot = Some(ActiveDownload {
+                cancel: sender,
+                remote: false,
+            });
+            receiver
+        };
+        self.clear();
+        Some(Turn {
+            _running: Running(self),
+            cancel,
+            staged: self.staging.join(format!("{STAGED}{name}")),
+        })
     }
 
     fn slot(&self) -> MutexGuard<'_, Option<ActiveDownload>> {

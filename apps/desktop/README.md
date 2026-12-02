@@ -237,7 +237,7 @@ Which program serves the contract is the only thing that changes per system:
 | System  | Engine                                             |
 | ------- | -------------------------------------------------- |
 | macOS   | `mlx_lm.server` (MLX, Apple silicon)               |
-| Windows | `llama-server`, installed on the computer          |
+| Windows | `llama-server`, carried in the installer           |
 | Linux   | `llama-server`, carried in the packages            |
 
 The engine's address defaults to `http://127.0.0.1:8080/v1`. Set
@@ -253,6 +253,20 @@ engine: it looks for the engine's program in each folder on `PATH`, then in
 `PATH`, which is why the usual folders are looked in as well. When the
 program is somewhere else, set `RUSTY_ENGINE_PROGRAM` to its full path, and
 that program is the only one tried, even in an app that carries its own.
+
+The Windows installer and the Linux packages carry theirs in `engine`, in
+the app's resource folder: beside the app's program on Windows, and in
+`lib`, in a folder named for the app, beside its `bin` on Linux. The app looks there first,
+then in each folder on `PATH`. On Windows, the three Microsoft C++ libraries
+the engine needs sit beside it, so nothing has to have installed them first.
+
+A copy on Windows that carries no engine, such as one run with
+`npm run tauri dev`, can install one. Install the engine, at the foot of the
+side or on the Installers page under Engine, downloads llama.cpp's pinned
+release from GitHub through the WAN gate, checks its size and SHA-256, and
+unpacks it into `engine` in the app's own data folder. The app looks there
+after the engine it carries and before `PATH`. Uninstall moves it to the
+Recycle Bin.
 
 ## Install models on a LAN server
 

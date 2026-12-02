@@ -5,7 +5,7 @@
 | Download | For | First time |
 | -------- | --- | ---------- |
 | [**Mac**](https://github.com/Bmorrical/rusty-business/releases/latest/download/Rusty-Business-mac-arm64.dmg) (`.dmg`) | Apple silicon, macOS 14 or later | [How to open it](#run-the-chat-window-macos) |
-| [**Windows**](https://github.com/Bmorrical/rusty-business/releases/latest/download/Rusty-Business-windows-x64-setup.exe) (`.exe`) | 64-bit Windows 10 or 11, with llama.cpp installed | [How to open it](#run-the-chat-window-windows) |
+| [**Windows**](https://github.com/Bmorrical/rusty-business/releases/latest/download/Rusty-Business-windows-x64-setup.exe) (`.exe`) | 64-bit Windows 10 or 11 | [How to open it](#run-the-chat-window-windows) |
 | **Linux:** [**.deb**](https://github.com/Bmorrical/rusty-business/releases/latest/download/Rusty-Business-linux-x64.deb), [**.rpm**](https://github.com/Bmorrical/rusty-business/releases/latest/download/Rusty-Business-linux-x64.rpm), or [**.tar.gz**](https://github.com/Bmorrical/rusty-business/releases/latest/download/Rusty-Business-linux-x64.tar.gz) | 64-bit, on Intel or AMD | [Which one, and how](#run-the-chat-window-linux) |
 
 **On this page:** [Screenshots](#screenshots) ·
@@ -24,9 +24,8 @@
 **Three ways to install it:**
 
 1. [**Download the built app**](#download-the-built-app). Pick your system
-   in the table above. There is nothing to build. The Mac and Linux apps
-   carry their model engine, and the Windows app starts llama.cpp's
-   `llama-server` once it is installed.
+   in the table above. There is nothing to build, and each download carries
+   its model engine.
 2. [**Build it from source**](#build-it-from-source). One line clones it
    and builds the same app. It needs Apple's command line tools on a Mac,
    Git Bash, Microsoft's C++ build tools, and Strawberry Perl on Windows, or
@@ -42,12 +41,11 @@ a private-network llama-server you configure. Turn on the LAN gate to use
 that server. With the WAN gate on, you can also ask Grok, GPT, Claude, and
 Gemini with your own keys.
 
-**Status:** version 0.8.6, and early. It runs on a Mac with Apple silicon:
+**Status:** version 0.8.7, and early. It runs on a Mac with Apple silicon:
 [download it](#run-the-chat-window-macos), or [build it from source](#on-a-mac)
 with one command. Windows has [an installer](#run-the-chat-window-windows), and Linux
-has [a .deb, an .rpm, and a .tar.gz](#run-the-chat-window-linux). The Mac and
-Linux apps carry their model engine; the Windows installer starts llama.cpp's
-`llama-server` once it is installed. What it cannot do yet is under [Limits](#limits).
+has [a .deb, an .rpm, and a .tar.gz](#run-the-chat-window-linux). Each
+download carries its model engine. What it cannot do yet is under [Limits](#limits).
 
 **What changed in each version** is under [Release notes](#release-notes).
 
@@ -107,7 +105,10 @@ computer, and it is ahead of this project in most ways. Here is how to choose.
   downloads the stack's
   images. When the window opens, once a day while it stays open, and when
   you click Check for updates, the app asks GitHub whether a new version is
-  out. Install and restart downloads it from GitHub only when you click it.
+  out. Install and restart downloads it from GitHub only when you click it,
+  and so does Install the engine, on Windows, in a copy of the app that
+  carries none: one file from llama.cpp's releases on GitHub, checked against
+  a pinned checksum.
   Nothing you type goes with any of these three. The fourth is the
   outside engines, Grok, GPT, Claude, and Gemini: once you add one on the Installers
   page, with the path to a file that holds your own key, a question you ask it
@@ -154,10 +155,9 @@ computer, and it is ahead of this project in most ways. Here is how to choose.
 
 - **Install and go, anywhere.** Ollama installs on macOS, Windows, and Linux
   with one download or one command. Rusty Business™ has downloads for a Mac
-  with Apple silicon, for Windows, and for Linux, and the Mac's and Linux's
-  carry their model engine: on Windows, you install llama.cpp first. None
-  is signed yet, so a Mac or a Windows computer warns once before
-  it opens one.
+  with Apple silicon, for Windows, and for Linux, and each carries its model
+  engine. None is signed yet, so a Mac or a Windows computer warns once
+  before it opens one.
 - **Any model, one command away.** Ollama downloads a model when you ask for
   it. Rusty Business™ downloads only the models on its list: one on a first
   run, and any of the others from Settings, Models with one click.
@@ -190,7 +190,7 @@ run models on your own computer. Here are the three side by side.
 | | Rusty Business™ | Ollama | Colibri |
 | --- | --- | --- | --- |
 | License | MIT | MIT | Apache 2.0 |
-| Runs a model on | A Mac with Apple silicon, or Linux; Windows with llama.cpp installed | macOS, Windows, and Linux | macOS, Windows, and Linux |
+| Runs a model on | A Mac with Apple silicon, Windows, or Linux | macOS, Windows, and Linux | macOS, Windows, and Linux |
 | How you get it | A `.dmg`, an `.exe`, a `.deb`, an `.rpm`, or a `.tar.gz`, none signed yet | A download or one command, or a Docker image | A ZIP and a double-click on Windows; a copy of its repository and one script on macOS and Linux |
 | What does the work | Apple silicon's GPU, through MLX, or llama.cpp on Windows and Linux | The processor, or a graphics card through CUDA, ROCm, Metal, or Vulkan | The processor alone, or a graphics card through Vulkan, CUDA, or Metal |
 | Models | Nine, on a fixed list, from the makers you pick, each showing where its maker is based, and on a Mac Phi-3.5 Vision for pictures; any other is refused. Grok, by xAI, GPT, by OpenAI, Claude, by Anthropic, and Gemini, by Google, each with your own key | Its own library, and models that run in its cloud | Models from Hugging Face, and GGUF files you bring |
@@ -341,12 +341,27 @@ It installs for your account alone, with no prompt for an administrator.
 The window draws with Microsoft's WebView2, which Windows 10 and 11 usually
 have; where it is missing, the installer downloads it from Microsoft.
 
-The installer carries no model engine yet. The app starts llama.cpp's
-`llama-server.exe` when it finds it in a folder on `PATH`, and otherwise the
-window opens and says so. llama.cpp's
-[install page](https://github.com/ggml-org/llama.cpp/blob/master/docs/install.md)
-gives the ways to get it, and `RUSTY_ENGINE_PROGRAM` names one kept
-somewhere else, by its full path. (On the roadmap: An engine for Windows.)
+The installer carries the engine inside it: llama.cpp's `llama-server.exe`,
+the Vulkan build from llama.cpp's own releases, pinned by checksum, so there
+is nothing else to install. It uses a graphics card through Vulkan where the
+computer has one that can, and the processor alone where it has none. It
+holds a part for each kind of processor and picks one as it starts, so an
+older computer runs it too. Beside it are the three Microsoft C++ libraries
+it needs, so a Windows that never had them installed still starts it. The
+app starts the engine on its own, and also starts one already on this
+computer, found in a folder on `PATH`. `RUSTY_ENGINE_PROGRAM` names one kept
+somewhere else, by its full path.
+
+A copy of the app that carries no engine, such as one
+[run from localhost](#run-it-from-localhost), offers Install the engine at
+the foot of the side, and on the Installers page under Engine. With the WAN
+gate on, one click downloads the same pinned file from llama.cpp's releases
+on GitHub, checks it, and unpacks it into the app's own data folder, where
+the app starts it as it would the one it carries. It needs Microsoft's
+Visual C++ runtime, which the installer carries and this download does not;
+on a computer without it, nothing is downloaded, and the app says what to
+install. Uninstall moves it to the Recycle Bin.
+
 The `.exe`'s checksum is beside it on the
 [newest release](https://github.com/Bmorrical/rusty-business/releases/latest).
 To build the same installer yourself, see
@@ -464,8 +479,9 @@ mlx_lm.server --port 8080
 ```
 
 On Windows and Linux, the app looks for llama.cpp's `llama-server` instead,
-and starts it with its own models folder. The Linux downloads carry one; the
-Windows installer does not yet.
+and starts it with its own models folder. The Windows and Linux downloads
+carry one. Run this way on Windows, the app finds none and offers
+[Install the engine](#run-the-chat-window-windows) instead.
 
 ## Run the stack
 
@@ -533,10 +549,9 @@ and nothing is released or deployed unless it is green on `main`. Run
 What Rusty Business™ cannot do yet. The [roadmap](ROADMAP.md) says what comes
 next.
 
-- **Windows needs llama.cpp.** The Mac and Linux apps carry their model
-  engine. On Windows, the app starts llama.cpp's `llama-server` once you
-  install it, and until then the window says it found none. (On the roadmap:
-  An engine for Windows.)
+- **No stack on Windows yet.** On a Mac and on Linux, the app starts the
+  stack when Docker is on the computer. On Windows it does not yet, and it
+  says so. The chat does not need the stack.
 - **Not signed yet.** macOS stops the downloaded app the first time it
   opens, until you choose Open Anyway in System Settings or run the command
   in [Run the chat window (macOS)](#run-the-chat-window-macos). Windows may stop
