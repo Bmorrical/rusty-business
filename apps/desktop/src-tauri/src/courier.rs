@@ -85,7 +85,7 @@ pub const COURIER_PORT: u16 = 4710;
 
 /// The most a request's head may be, and its body.
 const HEAD_LIMIT: usize = 16 * 1024;
-const BODY_LIMIT: usize = 1024 * 1024;
+pub(crate) const BODY_LIMIT: usize = 1024 * 1024;
 /// How long a courier app has to send its whole request.
 const READ_TIME: Duration = Duration::from_secs(10);
 /// The most connections answered at once. More are closed as they arrive.
