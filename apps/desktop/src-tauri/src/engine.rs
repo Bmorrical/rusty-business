@@ -1170,6 +1170,17 @@ pub(crate) async fn courier_ask(
     emit: impl FnMut(ChatEvent),
 ) -> Result<ChatDone, String> {
     let base = base_url()?;
+    let request = courier_request(model, before, question);
+    chat_on_engine(&base, lan, chats, &request, stopped, emit).await
+}
+
+/// A courier app's question as a chat: the turns before it, then the
+/// question, all in words.
+pub(crate) fn courier_request(
+    model: &str,
+    before: &[(String, String)],
+    question: &str,
+) -> ChatRequest {
     let words = |role: &str, content: &str| ChatMessage {
         role: role.to_string(),
         content: content.to_string(),
@@ -1180,12 +1191,11 @@ pub(crate) async fn courier_ask(
         .map(|(role, content)| words(role, content))
         .collect();
     messages.push(words("user", question));
-    let request = ChatRequest {
+    ChatRequest {
         model: model.to_string(),
         messages,
         max_tokens: None,
-    };
-    chat_on_engine(&base, lan, chats, &request, stopped, emit).await
+    }
 }
 
 /// A runner's slice, put to the chat engine on this computer or on the LAN.

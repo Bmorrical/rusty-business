@@ -201,6 +201,8 @@ pub fn run() {
             courier::pair_courier,
             courier::stop_pairing_courier,
             courier::unpair_courier,
+            courier::set_courier_role,
+            courier::copy_courier_connection,
             installs::installs_status,
             installs::pair_install,
             installs::unpair_install,

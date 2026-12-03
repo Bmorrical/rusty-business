@@ -21,13 +21,37 @@
 //! - It speaks MCP over Streamable HTTP at `POST /mcp`, one request to a
 //!   connection. A request a browser sends carries an Origin, and is turned
 //!   away, so no web page can reach it.
-//! - Its tools reach the chat engine's models only: never an engine outside
-//!   this computer, and never a picture.
+//! - Its tools reach the chat engine's models, and never a picture. They
+//!   reach no engine outside this computer, except on a computer that serves
+//!   the door for two (below).
 //! - Another Rusty Business™ install pairs the same way, and from then on
 //!   signs each request and checks each answer's proof (`handshake.rs`). Its
 //!   key never crosses the network after pairing, and a Bearer key is never
 //!   taken for it. It reaches the chat engine's models here and nothing
 //!   further: never another install's.
+//!
+//! Brad, 2026-12-03: "I need two rusty's to be able to talk to each other",
+//! "it needs to ask the user 1 or 2, and give the mcp connection info they
+//! can copy and past to their claude and if 2 which one is doing the mcp,
+//! and the other is a standby", and "RB is stateless from the context of,
+//! business logic in the courier, and RB just does thinking".
+//!
+//! - One computer (the default) serves the door with its own models.
+//! - With two, one serves the door and the other stands by. The one that
+//!   serves the door pairs into the standby as an install, and offers a
+//!   courier app both computers' models, the standby's as
+//!   `install:<id>/<model>`; it passes such a question on, one hop, and
+//!   streams the answer back. Only a courier app is offered the standby's
+//!   models: an install asking this door gets this computer's own, so a
+//!   question never travels further than one hop.
+//! - The standby turns every courier app away, with a 403 that names the
+//!   door, but only once its key holds, so nothing unpaired learns the role.
+//!   It still pairs the computer that serves the door.
+//! - Copying the connection makes a courier key and puts it, in a `claude
+//!   mcp add` command or in MCP JSON, straight on the clipboard through the
+//!   system's own copy program. The page never holds it.
+//! - It keeps nothing between questions: the courier app sends the whole
+//!   conversation with each one.
 //!
 //! It is written by hand on tokio, which the app already builds, so no
 //! package is added for it.
@@ -53,6 +77,7 @@ use tokio::sync::{mpsc, watch};
 use crate::engine::{ChatDone, ChatEvent, Chats};
 use crate::gate::{Gate, LanGate};
 use crate::handshake;
+use crate::installs;
 
 /// The port the courier door listens on, on every address of this computer.
 /// Only a peer on a private network is answered.
@@ -86,6 +111,9 @@ const WRONG_CODE: &str = "That code is not the one Rusty Business™ shows.";
 const VOIDED: &str =
     "Too many wrong codes, so that code was voided. Show a new one in Rusty Business™.";
 const BREAKER_OFF: &str = "Turn on the courier breaker first.";
+const STANDBY: &str = "This computer stands by. Ask the computer that serves the door.";
+const NO_PLACE: &str =
+    "Turn on the LAN gate and the courier breaker, so the door has an address to copy.";
 
 // ---------------------------------------------------------------------------
 // The breaker, the paired courier apps, and pairing
@@ -106,6 +134,43 @@ struct Inner {
     seen: Mutex<HashMap<String, u64>>,
     listening: Mutex<Listening>,
     at_once: AtomicUsize,
+    role: Mutex<Role>,
+    role_file: PathBuf,
+}
+
+/// What this computer does when two run Rusty Business™: one serves the door
+/// a courier app asks, and the other stands by for it.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// One computer runs Rusty Business™, and it serves the door.
+    #[default]
+    One,
+    /// Two run it, and this one serves the door: its courier apps see both
+    /// computers' models.
+    Door,
+    /// Two run it, and this one stands by: it answers only the computer
+    /// paired into it, never a courier app.
+    Standby,
+}
+
+impl Role {
+    fn word(self) -> &'static str {
+        match self {
+            Role::One => "one",
+            Role::Door => "door",
+            Role::Standby => "standby",
+        }
+    }
+
+    /// Anything but a plain "door" or "standby" reads as one computer.
+    fn read(text: &str) -> Role {
+        match text.trim() {
+            "door" => Role::Door,
+            "standby" => Role::Standby,
+            _ => Role::One,
+        }
+    }
 }
 
 /// What paired: a courier app, or another Rusty Business™ install.
@@ -161,6 +226,8 @@ pub struct CourierStatus {
     /// The code to type into the courier app, while one is pairing.
     pub code: Option<String>,
     pub code_seconds: u64,
+    /// One computer, or which of two this one is.
+    pub role: Role,
 }
 
 #[derive(Debug, Serialize)]
@@ -180,6 +247,7 @@ enum NoPair {
     Voided,
     Name,
     Full,
+    Standby,
     Unkept(String),
 }
 
@@ -240,15 +308,11 @@ pub(crate) fn seconds_now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-/// Keeps the courier apps paired in a file only its owner can read, written
-/// whole and then put in place.
-fn keep(file: &Path, paired: &[Paired]) -> Result<(), String> {
-    let unkept =
-        |error: std::io::Error| format!("The app could not keep the courier apps paired: {error}.");
+/// Writes a file only its owner can read, whole, and then puts it in place.
+fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
     if let Some(folder) = file.parent() {
-        fs::create_dir_all(folder).map_err(unkept)?;
+        fs::create_dir_all(folder)?;
     }
-    let text = serde_json::to_string_pretty(paired).map_err(|error| error.to_string())?;
     let part = file.with_extension("part");
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -257,17 +321,47 @@ fn keep(file: &Path, paired: &[Paired]) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut out = options.open(&part).map_err(unkept)?;
+    let mut out = options.open(&part)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&part, fs::Permissions::from_mode(0o600)).map_err(unkept)?;
+        fs::set_permissions(&part, fs::Permissions::from_mode(0o600))?;
     }
-    out.write_all(text.as_bytes())
-        .and_then(|()| out.sync_all())
-        .map_err(unkept)?;
+    out.write_all(text.as_bytes())?;
+    out.sync_all()?;
     drop(out);
-    fs::rename(&part, file).map_err(unkept)
+    fs::rename(&part, file)
+}
+
+/// Keeps the courier apps paired in a file only its owner can read, written
+/// whole and then put in place.
+fn keep(file: &Path, paired: &[Paired]) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(paired).map_err(|error| error.to_string())?;
+    write_private(file, &text)
+        .map_err(|error| format!("The app could not keep the courier apps paired: {error}."))
+}
+
+/// Pairs one more, kept before it counts: (id, key). The key is made here
+/// and given back once; only its SHA-256 is kept.
+fn add_paired(
+    file: &Path,
+    paired: &mut Vec<Paired>,
+    name: &str,
+    kind: Kind,
+) -> Result<(String, String), String> {
+    let key = hex(&random::<32>()?);
+    let entry = Paired {
+        id: uuid::Uuid::new_v4().to_string(),
+        name: name.to_string(),
+        hash: digest(&key),
+        since: seconds_now(),
+        kind,
+    };
+    let mut next = paired.clone();
+    next.push(entry.clone());
+    keep(file, &next)?;
+    *paired = next;
+    Ok((entry.id, key))
 }
 
 /// The courier apps paired, as kept. A file that cannot be read pairs none,
@@ -318,6 +412,12 @@ impl Courier {
     /// plainly "on"), and the courier apps paired.
     pub fn new(breaker: PathBuf, file: PathBuf) -> Self {
         let paired = kept(&file);
+        // Kept beside the paired list; a file that cannot be read is one
+        // computer.
+        let role_file = file.with_file_name("courier-role");
+        let role = fs::read_to_string(&role_file)
+            .map(|text| Role::read(&text))
+            .unwrap_or_default();
         Self(Arc::new(Inner {
             breaker: Gate::new(breaker),
             file,
@@ -327,7 +427,36 @@ impl Courier {
             seen: Mutex::new(HashMap::new()),
             listening: Mutex::new(Listening::default()),
             at_once: AtomicUsize::new(0),
+            role: Mutex::new(role),
+            role_file,
         }))
+    }
+
+    /// One computer, or which of two this one is.
+    pub(crate) fn role(&self) -> Role {
+        *lock(&self.0.role)
+    }
+
+    /// Sets this computer's role, kept so it outlasts a restart. Standing by
+    /// stops every courier app's question in flight here; the computer
+    /// paired into this one keeps asking.
+    pub fn set_role(&self, role: Role) -> Result<(), String> {
+        write_private(&self.0.role_file, role.word())
+            .map_err(|error| format!("The app could not keep this computer's role: {error}."))?;
+        *lock(&self.0.role) = role;
+        if role == Role::Standby {
+            let couriers: Vec<String> = lock(&self.0.paired)
+                .iter()
+                .filter(|entry| entry.kind == Kind::Courier)
+                .map(|entry| format!("{} ", entry.id))
+                .collect();
+            for (key, stop) in lock(&self.0.asks).iter() {
+                if couriers.iter().any(|prefix| key.starts_with(prefix)) {
+                    let _ = stop.send(true);
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn is_on(&self) -> bool {
@@ -377,6 +506,7 @@ impl Courier {
             code_seconds: pairing.as_ref().map_or(0, |shown| {
                 shown.until.saturating_duration_since(now).as_secs()
             }),
+            role: self.role(),
         }
     }
 
@@ -428,6 +558,11 @@ impl Courier {
             }
             return Err(NoPair::Wrong);
         }
+        // A computer standing by pairs only the computer that serves the
+        // door, and the code stays for it. Only the right code learns this.
+        if kind == Kind::Courier && self.role() == Role::Standby {
+            return Err(NoPair::Standby);
+        }
         if !good_name(name) {
             return Err(NoPair::Name);
         }
@@ -435,21 +570,59 @@ impl Courier {
         if paired.len() >= MOST_PAIRED {
             return Err(NoPair::Full);
         }
-        let key = hex(&random::<32>().map_err(NoPair::Unkept)?);
-        let entry = Paired {
-            id: uuid::Uuid::new_v4().to_string(),
-            name: name.to_string(),
-            hash: digest(&key),
-            since: seconds_now(),
-            kind,
-        };
-        let mut next = paired.clone();
-        next.push(entry.clone());
-        keep(&self.0.file, &next).map_err(NoPair::Unkept)?;
-        *paired = next;
+        let made = add_paired(&self.0.file, &mut paired, name, kind).map_err(NoPair::Unkept)?;
         // A code pairs once.
         *pairing = None;
-        Ok((entry.id, key))
+        Ok(made)
+    }
+
+    /// Pairs an MCP client named in the window, with no code: the person
+    /// at this computer asked for it. (id, key); the key goes straight to
+    /// the clipboard, never the page.
+    fn mint(&self, name: &str) -> Result<(String, String), String> {
+        if !self.is_on() {
+            return Err(BREAKER_OFF.to_string());
+        }
+        if self.role() == Role::Standby {
+            return Err(STANDBY.to_string());
+        }
+        if !good_name(name) {
+            return Err(format!(
+                "Give the MCP client a name of 1 to {LONGEST_NAME} characters."
+            ));
+        }
+        let mut paired = lock(&self.0.paired);
+        if paired.len() >= MOST_PAIRED {
+            return Err(format!(
+                "{MOST_PAIRED} courier apps are paired, the most there can be. Unpair one first."
+            ));
+        }
+        add_paired(&self.0.file, &mut paired, name, Kind::Courier)
+    }
+
+    /// Pairs an MCP client named in the window and puts its connection, key
+    /// and all, on the clipboard: `form` is "command" or "json". When the
+    /// clipboard cannot take it, the new pairing is undone, so no key is
+    /// left that nobody holds.
+    pub(crate) fn copy_connection(
+        &self,
+        name: &str,
+        form: &str,
+        clipboard: impl FnOnce(&str) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let Some(place) = self.status(Instant::now()).place else {
+            return Err(NO_PLACE.to_string());
+        };
+        if connection_text(&place, "", form).is_none() {
+            return Err("Copy the command or the JSON.".to_string());
+        }
+        let (id, key) = self.mint(name)?;
+        let text = connection_text(&place, &key, form).unwrap_or_default();
+        if let Err(error) = clipboard(&text) {
+            let _ = self.unpair(&id);
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Unpairs a courier app, and stops any question it has in flight.
@@ -516,6 +689,82 @@ impl Courier {
 
     fn set_listening(&self, listening: Listening) {
         *lock(&self.0.listening) = listening;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The connection an MCP client copies
+// ---------------------------------------------------------------------------
+
+/// What an MCP client such as Claude Code takes to reach the door: the
+/// command that adds it, or the JSON its settings hold. None for any other
+/// form.
+fn connection_text(place: &str, key: &str, form: &str) -> Option<String> {
+    match form {
+        "command" => Some(format!(
+            "claude mcp add --transport http rusty-business {place} --header \"Authorization: Bearer {key}\""
+        )),
+        "json" => {
+            let settings = json!({ "mcpServers": { "rusty-business": {
+                "type": "http",
+                "url": place,
+                "headers": { "Authorization": format!("Bearer {key}") },
+            } } });
+            serde_json::to_string_pretty(&settings).ok()
+        }
+        _ => None,
+    }
+}
+
+/// Hands text to a clipboard program and waits for it to take it all.
+fn through(mut command: std::process::Command, text: &str) -> bool {
+    use std::process::Stdio;
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let written = child
+        .stdin
+        .take()
+        .is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok());
+    child.wait().is_ok_and(|done| done.success()) && written
+}
+
+/// Puts text on this computer's clipboard with the system's own program, so
+/// the key never passes through the page. No new package.
+fn to_clipboard(text: &str) -> Result<(), String> {
+    use std::process::Command;
+    #[cfg(target_os = "macos")]
+    let copied = through(Command::new("/usr/bin/pbcopy"), text);
+    #[cfg(windows)]
+    let copied = {
+        use std::os::windows::process::CommandExt;
+        let windows = std::env::var_os("SystemRoot")
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        let mut command = Command::new(windows.join("System32").join("clip.exe"));
+        // CREATE_NO_WINDOW.
+        command.creation_flags(0x0800_0000);
+        through(command, text)
+    };
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let copied = through(Command::new("wl-copy"), text)
+        || {
+            let mut xclip = Command::new("xclip");
+            xclip.args(["-selection", "clipboard"]);
+            through(xclip, text)
+        }
+        || {
+            let mut xsel = Command::new("xsel");
+            xsel.args(["--clipboard", "--input"]);
+            through(xsel, text)
+        };
+    if copied {
+        Ok(())
+    } else {
+        Err("The app could not reach this computer's clipboard.".to_string())
     }
 }
 
@@ -766,6 +1015,11 @@ pub(crate) trait Answers: Send + Sync {
         stopped: &mut watch::Receiver<bool>,
         emit: impl FnMut(ChatEvent) + Send,
     ) -> impl Future<Output = Result<ChatDone, String>> + Send;
+    /// The models of the computers paired into this one, asked now, for the
+    /// computer that serves the door. None, unless it says otherwise.
+    fn others(&self) -> impl Future<Output = Vec<installs::InstallModels>> + Send {
+        async { Vec::new() }
+    }
 }
 
 #[derive(Clone)]
@@ -788,8 +1042,27 @@ impl Answers for AppEngine {
         emit: impl FnMut(ChatEvent) + Send,
     ) -> Result<ChatDone, String> {
         let lan = self.0.state::<LanGate>();
+        // A model on the computer standing by goes to it, signed, and its
+        // answer comes back the same way. Only the door asks this (`ask`).
+        if installs::is_install(model) {
+            let Some(paired) = self.0.try_state::<installs::Installs>() else {
+                return Err("No other computer is paired here.".to_string());
+            };
+            let breaker = self.0.state::<Courier>().breaker();
+            let request = crate::engine::courier_request(model, before, question);
+            return installs::run_chat(&lan, &breaker, &paired, &request, stopped, emit).await;
+        }
         let chats = self.0.state::<Chats>();
         crate::engine::courier_ask(&lan, &chats, model, before, question, stopped, emit).await
+    }
+
+    async fn others(&self) -> Vec<installs::InstallModels> {
+        let Some(paired) = self.0.try_state::<installs::Installs>() else {
+            return Vec::new();
+        };
+        let lan = self.0.state::<LanGate>();
+        let breaker = self.0.state::<Courier>().breaker();
+        installs::all_models(&lan, &breaker, &paired).await
     }
 }
 
@@ -859,6 +1132,10 @@ async fn pair_route<S: AsyncWrite + Unpin>(stream: &mut S, courier: &Courier, re
             refuse(stream, 400, &words, "").await;
         }
         Err(NoPair::Full) => refuse(stream, 403, "No more courier apps can be paired.", "").await,
+        Err(NoPair::Standby) => {
+            let said = json!({ "error": STANDBY, "standby": true });
+            let _ = send(stream, 403, Some(&said), "").await;
+        }
         Err(NoPair::Unkept(_)) => {
             refuse(
                 stream,
@@ -924,7 +1201,13 @@ fn tools() -> Value {
     ]})
 }
 
-fn initialized(params: &Value) -> Value {
+/// What the door says it offers, as it greets a courier app.
+const ONE_COMPUTER: &str =
+    "Ask the models tool which models this install offers, then ask one with the ask tool.";
+const TWO_COMPUTERS: &str = "This door offers the models of two computers: its own, and those of the computer standing by, as install:<id>/<model>. Ask the models tool for the list, then ask one with the ask tool. Send the whole conversation with each question; nothing is remembered between them.";
+
+/// `two` when this computer serves the door for two, to a courier app.
+fn initialized(params: &Value, two: bool) -> Value {
     let asked = params.get("protocolVersion").and_then(Value::as_str);
     let version = asked
         .filter(|asked| VERSIONS.contains(asked))
@@ -937,7 +1220,7 @@ fn initialized(params: &Value) -> Value {
             "title": "Rusty Business™",
             "version": env!("CARGO_PKG_VERSION")
         },
-        "instructions": "Ask the models tool which models this install offers, then ask one with the ask tool."
+        "instructions": if two { TWO_COMPUTERS } else { ONE_COMPUTER }
     })
 }
 
@@ -980,7 +1263,8 @@ fn before_of(arguments: &Value) -> Option<Vec<(String, String)>> {
 }
 
 /// Works out what a message asks, before anything is asked of a model.
-fn read_message(courier: &Courier, who: &str, message: &Value) -> Reply {
+/// `two` when this computer serves the door for two, to a courier app.
+fn read_message(courier: &Courier, who: &str, message: &Value, two: bool) -> Reply {
     let null = Value::Null;
     if message.is_array() {
         return Reply::Json(rpc_error(&null, -32600, "Send one message at a time."));
@@ -1015,7 +1299,7 @@ fn read_message(courier: &Courier, who: &str, message: &Value) -> Reply {
         return Reply::Accepted;
     };
     match method {
-        "initialize" => Reply::Json(rpc_result(id, initialized(&params))),
+        "initialize" => Reply::Json(rpc_result(id, initialized(&params, two))),
         "ping" => Reply::Json(rpc_result(id, json!({}))),
         "tools/list" => Reply::Json(rpc_result(id, tools())),
         "tools/call" => {
@@ -1090,14 +1374,14 @@ where
     }
     // An install signs; a courier app sends its key. A request signed is
     // never also taken on a key.
-    let (who, extra) = if request.all(handshake::SIGNED).next().is_some() {
+    let (who, extra, courier_app) = if request.all(handshake::SIGNED).next().is_some() {
         let found = request
             .header(handshake::SIGNED)
             .and_then(|said| courier.install_who(said, &request.body, seconds_now()));
         let Some((who, proof)) = found else {
             return refuse(stream, 401, "That install's handshake did not hold.", "").await;
         };
-        (who, format!("{}: {proof}\r\n", handshake::PROOF))
+        (who, format!("{}: {proof}\r\n", handshake::PROOF), false)
     } else {
         let who = request
             .header("authorization")
@@ -1107,8 +1391,18 @@ where
             let words = "Pair this courier app first, and send its key as a Bearer token.";
             return refuse(stream, 401, words, "WWW-Authenticate: Bearer\r\n").await;
         };
-        (who, String::new())
+        // A computer standing by answers only the computer paired into it.
+        // Only a key that holds learns this; a wrong one was turned away.
+        if courier.role() == Role::Standby {
+            let said = json!({ "error": STANDBY, "standby": true });
+            let _ = send(stream, 403, Some(&said), "").await;
+            return;
+        }
+        (who, String::new(), true)
     };
+    // The door of two offers both computers' models, to a courier app only:
+    // a computer paired in is answered with this one's own, one hop.
+    let two = courier_app && courier.role() == Role::Door;
     let extra = extra.as_str();
     if let Some(version) = request.header("mcp-protocol-version")
         && !VERSIONS.contains(&version)
@@ -1129,7 +1423,7 @@ where
         let _ = send(stream, 400, Some(&error), extra).await;
         return;
     };
-    match read_message(courier, &who, &message) {
+    match read_message(courier, &who, &message, two) {
         Reply::Accepted => {
             let _ = send(stream, 202, None, extra).await;
         }
@@ -1137,15 +1431,7 @@ where
             let _ = send(stream, 200, Some(&reply), extra).await;
         }
         Reply::Models(id) => {
-            let result = match engine.models().await {
-                Ok(models) if models.is_empty() => tool_text("No model is ready to answer.", true),
-                Ok(models) => {
-                    let mut result = tool_text(&models.join("\n"), false);
-                    result["structuredContent"] = json!({ "models": models });
-                    result
-                }
-                Err(error) => tool_text(&error, true),
-            };
+            let result = models_result(engine, two).await;
             let _ = send(stream, 200, Some(&rpc_result(&id, result)), extra).await;
         }
         Reply::Ask {
@@ -1167,6 +1453,7 @@ where
                     before,
                     question,
                     progress,
+                    two,
                 },
                 streamed,
             )
@@ -1181,6 +1468,67 @@ struct Asked {
     before: Vec<(String, String)>,
     question: String,
     progress: Option<Value>,
+    /// Asked of the door of two, by a courier app.
+    two: bool,
+}
+
+/// The models tool's answer. The door of two, asked by a courier app, also
+/// offers the models of the computers paired into it, as
+/// `install:<id>/<model>`, and says which computers answered.
+async fn models_result<E: Answers>(engine: &E, two: bool) -> Value {
+    let own = engine.models().await;
+    let others = if two {
+        engine.others().await
+    } else {
+        Vec::new()
+    };
+    let mut models: Vec<String> = own.clone().unwrap_or_default();
+    for other in &others {
+        models.extend(
+            other
+                .models
+                .iter()
+                .map(|model| installs::chat_id(&other.id, model)),
+        );
+    }
+    let mut result = if models.is_empty() {
+        let words = match &own {
+            Err(error) => error.as_str(),
+            Ok(_) => "No model is ready to answer.",
+        };
+        tool_text(words, true)
+    } else {
+        let mut result = tool_text(&models.join("\n"), false);
+        result["structuredContent"] = json!({ "models": models });
+        result
+    };
+    // The one that did not answer is named first, so the courier app can say
+    // so; else the first paired in.
+    let standby = others
+        .iter()
+        .find(|other| other.error.is_some())
+        .or_else(|| others.first());
+    if let Some(standby) = standby {
+        let computers: Vec<Value> = std::iter::once(json!({
+            "id": "local",
+            "name": "The computer serving the door",
+            "answering": own.is_ok(),
+        }))
+        .chain(others.iter().map(|other| {
+            json!({
+                "id": installs::place_id(&other.id),
+                "name": other.name,
+                "answering": other.error.is_none(),
+            })
+        }))
+        .collect();
+        result["structuredContent"] = json!({
+            "models": models,
+            "standby": { "name": standby.name, "answering": standby.error.is_none() },
+            "computers": computers,
+        });
+    }
+    result
 }
 
 /// One server-sent event, holding one JSON-RPC message.
@@ -1205,6 +1553,7 @@ async fn ask<S, E>(
         before,
         question,
         progress,
+        two,
     } = asked;
     let say = async |stream: &mut S, result: Value| {
         let message = rpc_result(&id, result);
@@ -1242,14 +1591,17 @@ async fn ask<S, E>(
             return;
         }
     }
-    match engine.models().await {
-        Ok(models) if models.iter().any(|offered| offered == &model) => {}
-        Ok(_) => {
-            let words =
-                "That model is not one a courier app can ask. Ask the models tool for the list.";
-            return say(stream, tool_text(words, true)).await;
+    // A model on a computer paired into the door of two is checked there,
+    // by the computer that has it.
+    if !(two && installs::is_install(&model)) {
+        match engine.models().await {
+            Ok(models) if models.iter().any(|offered| offered == &model) => {}
+            Ok(_) => {
+                let words = "That model is not one a courier app can ask. Ask the models tool for the list.";
+                return say(stream, tool_text(words, true)).await;
+            }
+            Err(error) => return say(stream, tool_text(&error, true)).await,
         }
-        Err(error) => return say(stream, tool_text(&error, true)).await,
     }
     let (pieces, mut arriving) = mpsc::unbounded_channel::<ChatEvent>();
     let done = {
@@ -1466,6 +1818,28 @@ pub fn unpair_courier(
     Ok(courier.status(Instant::now()))
 }
 
+/// One computer, or which of two this one is: "one", "door", or "standby".
+#[tauri::command]
+pub fn set_courier_role(
+    role: Role,
+    courier: tauri::State<'_, Courier>,
+) -> Result<CourierStatus, String> {
+    courier.set_role(role)?;
+    Ok(courier.status(Instant::now()))
+}
+
+/// Pairs an MCP client and copies its connection to the clipboard. The key
+/// never comes back to the page.
+#[tauri::command]
+pub fn copy_courier_connection(
+    name: String,
+    form: String,
+    courier: tauri::State<'_, Courier>,
+) -> Result<CourierStatus, String> {
+    courier.copy_connection(name.trim(), &form, to_clipboard)?;
+    Ok(courier.status(Instant::now()))
+}
+
 #[cfg(test)]
 mod tests {
     // Brad, 2026-11-25: "no fork. LAN only there is an API exposed, bring
@@ -1507,6 +1881,10 @@ mod tests {
     struct Fake {
         waits: bool,
         asked: Arc<AtomicBool>,
+        /// The model last asked.
+        model: Arc<Mutex<Option<String>>>,
+        /// The other computers paired in, and what each offers.
+        others: Vec<installs::InstallModels>,
     }
 
     impl Answers for Fake {
@@ -1516,13 +1894,14 @@ mod tests {
 
         async fn ask(
             &self,
-            _model: &str,
+            model: &str,
             before: &[(String, String)],
             question: &str,
             stopped: &mut watch::Receiver<bool>,
             mut emit: impl FnMut(ChatEvent) + Send,
         ) -> Result<ChatDone, String> {
             self.asked.store(true, Ordering::SeqCst);
+            *lock(&self.model) = Some(model.to_string());
             if self.waits {
                 let _ = stopped.wait_for(|stop| *stop).await;
                 return Ok(ChatDone {
@@ -1547,6 +1926,10 @@ mod tests {
                 },
                 ..ChatDone::default()
             })
+        }
+
+        async fn others(&self) -> Vec<installs::InstallModels> {
+            self.others.clone()
         }
     }
 
@@ -2288,6 +2671,468 @@ mod tests {
         assert!(
             reply.contains("Before is a list of up to 200 turns"),
             "{reply}"
+        );
+        fs::remove_dir_all(place).ok();
+    }
+
+    // Brad, 2026-12-03: "I need two rusty's to be able to talk to each
+    // other ... it needs to ask the user 1 or 2, and give the mcp connection
+    // info they can copy and past to their claude and if 2 which one is
+    // doing the mcp, and the other is a standby", and "RB is stateless from
+    // the context of, business logic in the courier, and RB just does
+    // thinking".
+
+    /// A computer standing by, as the door sees it in its models list.
+    fn standby(models: &[&str], error: Option<&str>) -> installs::InstallModels {
+        installs::InstallModels {
+            id: "ab-1".to_string(),
+            name: "Windows".to_string(),
+            models: models.iter().map(|model| model.to_string()).collect(),
+            error: error.map(str::to_string),
+        }
+    }
+
+    fn hello() -> Value {
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } } })
+    }
+
+    /// The door's address, as though it listened on the LAN.
+    fn listening(courier: &Courier) {
+        courier.set_listening(Listening {
+            address: Some("192.168.1.5:4710".to_string()),
+            error: None,
+        });
+    }
+
+    #[test]
+    fn the_role_is_kept_and_anything_else_reads_as_one_computer() {
+        let (courier, place) = courier("role", false);
+        assert_eq!(courier.role(), Role::One, "one computer until told");
+        assert_eq!(courier.status(Instant::now()).role, Role::One);
+        courier.set_role(Role::Door).unwrap();
+        assert_eq!(
+            fs::read_to_string(place.join("courier-role")).unwrap(),
+            "door"
+        );
+        let again = Courier::new(place.join("courier-breaker"), place.join("couriers.json"));
+        assert_eq!(again.role(), Role::Door, "the role outlasts a restart");
+        courier.set_role(Role::Standby).unwrap();
+        let again = Courier::new(place.join("courier-breaker"), place.join("couriers.json"));
+        assert_eq!(again.role(), Role::Standby);
+        for junk in ["", "Door", "two", "standby please"] {
+            fs::write(place.join("courier-role"), junk).unwrap();
+            let again = Courier::new(place.join("courier-breaker"), place.join("couriers.json"));
+            assert_eq!(again.role(), Role::One, "{junk:?}");
+        }
+        assert_eq!(
+            serde_json::to_value(courier.status(Instant::now())).unwrap()["role"],
+            "standby"
+        );
+        fs::remove_dir_all(place).ok();
+    }
+
+    #[test]
+    fn a_standby_sends_a_courier_app_to_the_door_only_once_its_key_holds() {
+        let (courier, place) = courier("standby-mcp", true);
+        let key = paired(&courier);
+        courier.set_role(Role::Standby).unwrap();
+        let engine = Fake::default();
+        let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+
+        let reply = exchange(&courier, &engine, &post("/mcp", Some(&key), &list, ""));
+        assert_eq!(status_of(&reply), 403, "{reply}");
+        assert_eq!(
+            body_of(&reply),
+            json!({ "error": STANDBY, "standby": true })
+        );
+
+        // Nothing unpaired learns the role.
+        let wrong = exchange(&courier, &engine, &post("/mcp", Some("nope"), &list, ""));
+        assert_eq!(status_of(&wrong), 401, "{wrong}");
+        assert!(!wrong.contains("standby"), "{wrong}");
+        let none = exchange(&courier, &engine, &post("/mcp", None, &list, ""));
+        assert_eq!(status_of(&none), 401, "{none}");
+
+        // Serving the door again, the same key works.
+        courier.set_role(Role::Door).unwrap();
+        let reply = exchange(&courier, &engine, &post("/mcp", Some(&key), &list, ""));
+        assert_eq!(status_of(&reply), 200, "{reply}");
+        fs::remove_dir_all(place).ok();
+    }
+
+    #[test]
+    fn a_standby_stops_a_courier_apps_question_in_flight() {
+        let (courier, place) = courier("standby-stop", true);
+        let key = paired(&courier);
+        let engine = Fake {
+            waits: true,
+            ..Fake::default()
+        };
+        let question = call(1, "ask", json!({ "model": "phi-4", "question": "Long?" }));
+        let asking = {
+            let courier = courier.clone();
+            let engine = engine.clone();
+            let request = post("/mcp", Some(&key), &question, "");
+            std::thread::spawn(move || exchange(&courier, &engine, &request))
+        };
+        let start = Instant::now();
+        while !engine.asked.load(Ordering::SeqCst) {
+            assert!(start.elapsed() < Duration::from_secs(5), "never asked");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        courier.set_role(Role::Standby).unwrap();
+        let reply = asking.join().unwrap();
+        assert_eq!(status_of(&reply), 200, "{reply}");
+        assert_eq!(body_of(&reply)["result"]["isError"], true, "{reply}");
+        fs::remove_dir_all(place).ok();
+    }
+
+    #[test]
+    fn a_standby_pairs_only_the_computer_that_serves_the_door() {
+        let (courier, place) = courier("standby-pair", true);
+        courier.set_role(Role::Standby).unwrap();
+        let engine = Fake::default();
+        let code = courier.start_pairing(Instant::now()).unwrap();
+
+        // The wrong code learns nothing of the role.
+        let wrong = if code == "000000" { "111111" } else { "000000" };
+        let reply = exchange(
+            &courier,
+            &engine,
+            &post(
+                "/pair",
+                None,
+                &json!({ "code": wrong, "name": "Claude" }),
+                "",
+            ),
+        );
+        assert_eq!(status_of(&reply), 401, "{reply}");
+        assert!(!reply.contains("standby"), "{reply}");
+
+        let reply = exchange(
+            &courier,
+            &engine,
+            &post(
+                "/pair",
+                None,
+                &json!({ "code": code, "name": "Claude" }),
+                "",
+            ),
+        );
+        assert_eq!(status_of(&reply), 403, "{reply}");
+        assert_eq!(
+            body_of(&reply),
+            json!({ "error": STANDBY, "standby": true })
+        );
+        assert!(courier.status(Instant::now()).paired.is_empty());
+
+        // The code stays for the computer that serves the door.
+        let reply = exchange(
+            &courier,
+            &engine,
+            &post(
+                "/pair",
+                None,
+                &json!({ "code": code, "name": "Rusty Business™ at 192.168.1.5", "kind": "install" }),
+                "",
+            ),
+        );
+        assert_eq!(status_of(&reply), 200, "{reply}");
+        let paired = courier.status(Instant::now()).paired;
+        assert_eq!(paired.len(), 1);
+        assert_eq!(paired[0].kind, Kind::Install);
+        fs::remove_dir_all(place).ok();
+    }
+
+    #[test]
+    fn the_door_offers_both_computers_models_and_says_which_answer() {
+        let (courier, place) = courier("door-two", true);
+        let key = paired(&courier);
+        courier.set_role(Role::Door).unwrap();
+        let engine = Fake {
+            others: vec![standby(&["qwen3-8b", "maker/model-2"], None)],
+            ..Fake::default()
+        };
+
+        let body = body_of(&exchange(
+            &courier,
+            &engine,
+            &post("/mcp", Some(&key), &hello(), ""),
+        ));
+        assert_eq!(body["result"]["instructions"], TWO_COMPUTERS);
+
+        let body = body_of(&exchange(
+            &courier,
+            &engine,
+            &post("/mcp", Some(&key), &call(2, "models", json!({})), ""),
+        ));
+        let result = &body["result"];
+        assert_eq!(result["isError"], false);
+        assert_eq!(
+            result["content"][0]["text"],
+            "phi-4\ninstall:ab-1/qwen3-8b\ninstall:ab-1/maker/model-2"
+        );
+        assert_eq!(
+            result["structuredContent"],
+            json!({
+                "models": ["phi-4", "install:ab-1/qwen3-8b", "install:ab-1/maker/model-2"],
+                "standby": { "name": "Windows", "answering": true },
+                "computers": [
+                    { "id": "local", "name": "The computer serving the door", "answering": true },
+                    { "id": "install:ab-1", "name": "Windows", "answering": true },
+                ],
+            })
+        );
+
+        // A model the standby offers goes on, as it was named.
+        let question = call(
+            3,
+            "ask",
+            json!({ "model": "install:ab-1/qwen3-8b", "question": "Who are you?" }),
+        );
+        let body = body_of(&exchange(
+            &courier,
+            &engine,
+            &post("/mcp", Some(&key), &question, ""),
+        ));
+        assert_eq!(body["result"]["isError"], false, "{body}");
+        assert_eq!(
+            lock(&engine.model).as_deref(),
+            Some("install:ab-1/qwen3-8b")
+        );
+        fs::remove_dir_all(place).ok();
+    }
+
+    #[test]
+    fn a_standby_that_does_not_answer_is_named_and_its_models_left_out() {
+        let (courier, place) = courier("door-quiet", true);
+        let key = paired(&courier);
+        courier.set_role(Role::Door).unwrap();
+        let engine = Fake {
+            others: vec![standby(&[], Some("That install did not answer."))],
+            ..Fake::default()
+        };
+        let body = body_of(&exchange(
+            &courier,
+            &engine,
+            &post("/mcp", Some(&key), &call(1, "models", json!({})), ""),
+        ));
+        let result = &body["result"];
+        assert_eq!(result["content"][0]["text"], "phi-4");
+        assert_eq!(result["structuredContent"]["models"], json!(["phi-4"]));
+        assert_eq!(
+            result["structuredContent"]["standby"],
+            json!({ "name": "Windows", "answering": false })
+        );
+        assert_eq!(
+            result["structuredContent"]["computers"][1]["answering"],
+            false
+        );
+        fs::remove_dir_all(place).ok();
+    }
+
+    #[test]
+    fn one_computer_offers_only_its_own_models_and_asks_only_them() {
+        let (courier, place) = courier("door-one", true);
+        let key = paired(&courier);
+        let engine = Fake {
+            others: vec![standby(&["qwen3-8b"], None)],
+            ..Fake::default()
+        };
+        let body = body_of(&exchange(
+            &courier,
+            &engine,
+            &post("/mcp", Some(&key), &hello(), ""),
+        ));
+        assert_eq!(body["result"]["instructions"], ONE_COMPUTER);
+
+        let body = body_of(&exchange(
+            &courier,
+            &engine,
+            &post("/mcp", Some(&key), &call(2, "models", json!({})), ""),
+        ));
+        assert_eq!(
+            body["result"]["structuredContent"],
+            json!({ "models": ["phi-4"] }),
+            "no standby key for one computer"
+        );
+
+        let question = call(
+            3,
+            "ask",
+            json!({ "model": "install:ab-1/qwen3-8b", "question": "Hi" }),
+        );
+        let body = body_of(&exchange(
+            &courier,
+            &engine,
+            &post("/mcp", Some(&key), &question, ""),
+        ));
+        assert_eq!(body["result"]["isError"], true, "{body}");
+        assert!(
+            !engine.asked.load(Ordering::SeqCst),
+            "one computer passed a question on"
+        );
+        fs::remove_dir_all(place).ok();
+    }
+
+    #[test]
+    fn the_door_passes_a_question_on_one_hop_only() {
+        // The computer paired in signs; it is answered from this computer's
+        // own models, never another's, even where this one serves a door.
+        let (courier, place) = courier("door-hop", true);
+        courier.set_role(Role::Door).unwrap();
+        let code = courier.start_pairing(Instant::now()).unwrap();
+        let (id, key) = courier
+            .pair(
+                &code,
+                "Rusty Business™ at 10.0.0.9",
+                Kind::Install,
+                Instant::now(),
+            )
+            .unwrap();
+        let secret = handshake::secret_of(&key);
+        let engine = Fake {
+            others: vec![standby(&["qwen3-8b"], None)],
+            ..Fake::default()
+        };
+        let signed = |body: &Value, nonce: &str| {
+            let said = handshake::sign(
+                &secret,
+                &id,
+                nonce,
+                seconds_now(),
+                body.to_string().as_bytes(),
+            );
+            post(
+                "/mcp",
+                None,
+                body,
+                &format!("{}: {said}\r\n", handshake::SIGNED),
+            )
+        };
+        let reply = exchange(
+            &courier,
+            &engine,
+            &signed(&call(1, "models", json!({})), &"1".repeat(64)),
+        );
+        assert_eq!(status_of(&reply), 200, "{reply}");
+        assert_eq!(
+            body_of(&reply)["result"]["structuredContent"],
+            json!({ "models": ["phi-4"] })
+        );
+        let question = call(
+            2,
+            "ask",
+            json!({ "model": "install:ab-1/qwen3-8b", "question": "Hi" }),
+        );
+        let reply = exchange(&courier, &engine, &signed(&question, &"2".repeat(64)));
+        assert_eq!(body_of(&reply)["result"]["isError"], true, "{reply}");
+        assert!(
+            !engine.asked.load(Ordering::SeqCst),
+            "a second hop was taken"
+        );
+        fs::remove_dir_all(place).ok();
+    }
+
+    #[test]
+    fn the_connection_copies_as_a_command_or_as_json() {
+        let place = "http://192.168.1.5:4710/mcp";
+        assert_eq!(
+            connection_text(place, "k3y", "command").unwrap(),
+            "claude mcp add --transport http rusty-business http://192.168.1.5:4710/mcp --header \"Authorization: Bearer k3y\""
+        );
+        let settings: Value =
+            serde_json::from_str(&connection_text(place, "k3y", "json").unwrap()).unwrap();
+        assert_eq!(
+            settings,
+            json!({ "mcpServers": { "rusty-business": {
+                "type": "http",
+                "url": "http://192.168.1.5:4710/mcp",
+                "headers": { "Authorization": "Bearer k3y" },
+            } } })
+        );
+        assert_eq!(connection_text(place, "k3y", "yaml"), None);
+    }
+
+    #[test]
+    fn copying_the_connection_pairs_a_client_whose_key_reaches_only_the_clipboard() {
+        let (courier, place) = courier("copy", true);
+        let engine = Fake::default();
+        let fine = |_: &str| -> Result<(), String> { Ok(()) };
+
+        // No address to copy until the door listens.
+        assert_eq!(
+            courier
+                .copy_connection("Claude", "command", fine)
+                .unwrap_err(),
+            NO_PLACE
+        );
+        listening(&courier);
+        assert_eq!(
+            courier.copy_connection("Claude", "yaml", fine).unwrap_err(),
+            "Copy the command or the JSON."
+        );
+        assert!(courier.copy_connection(" ", "command", fine).is_err());
+
+        // A computer standing by gives no connection.
+        courier.set_role(Role::Standby).unwrap();
+        assert_eq!(
+            courier
+                .copy_connection("Claude", "command", fine)
+                .unwrap_err(),
+            STANDBY
+        );
+        assert!(courier.status(Instant::now()).paired.is_empty());
+
+        courier.set_role(Role::Door).unwrap();
+        let mut copied = String::new();
+        courier
+            .copy_connection("Claude", "command", |text: &str| {
+                copied = text.to_string();
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            copied.starts_with("claude mcp add --transport http rusty-business http://192.168.1.5:4710/mcp --header \"Authorization: Bearer "),
+            "{copied}"
+        );
+        let key = copied
+            .rsplit("Bearer ")
+            .next()
+            .unwrap()
+            .trim_end_matches('"')
+            .to_string();
+        let status = courier.status(Instant::now());
+        assert_eq!(status.paired.len(), 1);
+        assert_eq!(status.paired[0].name, "Claude");
+        assert_eq!(status.paired[0].kind, Kind::Courier);
+        let shown = serde_json::to_string(&status).unwrap();
+        assert!(!shown.contains(&key), "the page saw the key");
+        let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        let reply = exchange(&courier, &engine, &post("/mcp", Some(&key), &list, ""));
+        assert_eq!(status_of(&reply), 200, "{reply}");
+
+        // A clipboard that will not take it leaves no key behind.
+        let broken = |_: &str| -> Result<(), String> { Err("No clipboard.".to_string()) };
+        assert_eq!(
+            courier
+                .copy_connection("Claude 2", "json", broken)
+                .unwrap_err(),
+            "No clipboard."
+        );
+        assert_eq!(courier.status(Instant::now()).paired.len(), 1);
+        assert_eq!(kept(&place.join("couriers.json")).len(), 1);
+
+        // One computer copies its connection too, and the breaker off stops it.
+        courier.set_role(Role::One).unwrap();
+        courier.copy_connection("Claude 3", "json", fine).unwrap();
+        courier.set(false).unwrap();
+        assert_eq!(
+            courier
+                .copy_connection("Claude 4", "json", fine)
+                .unwrap_err(),
+            NO_PLACE
         );
         fs::remove_dir_all(place).ok();
     }

@@ -334,9 +334,39 @@ asks one of them and streams the answer back as progress while it comes.
 4. The courier app sends it with every request to `/mcp`, as
    `Authorization: Bearer <key>`.
 
+For an MCP client such as Claude Code, **Copy the connection** in the same
+pane does the pairing for you: name the client, then copy the command or
+the JSON. The copy holds a new key, which goes straight to the clipboard:
+
+```sh
+claude mcp add --transport http rusty-business http://192.168.1.20:4710/mcp \
+  --header "Authorization: Bearer <key>"
+```
+
 **Unpair** in the same pane takes a key away. A request from a web page,
 or from an address outside your private network, is turned away. The door
 speaks plain http: use it on a network you trust.
+
+### Two computers, one door
+
+When two computers run Rusty Business™, answer **Two** under **How many
+computers run Rusty Business™?** on each, and set one to serve the door and
+the other to stand by.
+
+1. On the standby, select **Pair the computer that serves the door**.
+2. On the computer that serves the door, open **Settings**, then
+   **Installs**, and type the standby's address and the code it shows.
+3. Pair the courier app, or copy the connection, on the computer that
+   serves the door.
+
+Its `models` tool then lists the standby's models too, as
+`install:<id>/<model>`; send one back to `ask` exactly as listed. If the
+standby does not answer, `models` names it and lists this computer's own.
+The standby turns every courier app away with a 403 that says to ask the
+computer that serves the door. Neither computer keeps a conversation: the
+courier app sends the whole of it with each question. To swap the two, set
+each one's role again, pair the new door into the new standby, and point the
+courier app at the new door.
 
 ## Rig
 

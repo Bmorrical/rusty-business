@@ -216,10 +216,15 @@ const lanGate = ref(false);
 const lanGateBusy = ref(false);
 const lanGateNote = ref("");
 // The courier door: its breaker, where it listens, the code shown while a
-// courier app pairs, and the apps paired. No key ever comes to the page.
-const courier = ref({ on: false, port: 4710, address: null, place: null, error: null, paired: [], code: null, codeSeconds: 0 });
+// courier app pairs, the apps paired, and whether this computer serves the
+// door alone ("one"), serves it for two ("door"), or stands by ("standby").
+// No key ever comes to the page.
+const courier = ref({ on: false, port: 4710, address: null, place: null, error: null, paired: [], code: null, codeSeconds: 0, role: "one" });
 const courierBusy = ref(false);
 const courierNote = ref("");
+// The MCP client a copied connection is for, and the line once it is copied.
+const courierClient = ref("Claude");
+const courierCopied = ref("");
 // The rig: many models at once on servers on your private network. The page
 // edits a draft; Rust checks and keeps the plan, and works out what it comes
 // to. No key ever comes to the page, only the path to its file.
@@ -850,24 +855,39 @@ async function unpairInstall(id) {
   }
 }
 
-/** Turns the courier breaker on or off, pairs, stops pairing, or unpairs. */
+/** Turns the courier breaker on or off, pairs, stops pairing, unpairs, sets
+ * this computer's role, or copies a connection. True once it took. */
 async function changeCourier(command, args = {}) {
-  if (courierBusy.value) return;
+  if (courierBusy.value) return false;
   courierBusy.value = true;
   courierNote.value = "";
+  courierCopied.value = "";
   try {
     courier.value = await invoke(command, args);
+    return true;
   } catch (error) {
     courierNote.value = String(error);
     await readCourier();
+    return false;
   } finally {
     courierBusy.value = false;
+  }
+}
+
+/** Copies the connection an MCP client takes, as a command or as JSON. Rust
+ * makes the key and puts the text on the clipboard; the page never holds it. */
+async function copyCourierConnection(form) {
+  const name = courierClient.value.trim();
+  if (!name) return;
+  if (await changeCourier("copy_courier_connection", { name, form })) {
+    courierCopied.value = `Copied the ${form === "json" ? "JSON" : "command"} for ${name}. Paste it into the client; its key is shown nowhere else.`;
   }
 }
 
 const courierLine = computed(() => {
   if (!courier.value.on) return "The courier door is closed.";
   if (!lanGate.value) return "On, but the LAN gate is off, so the courier door stays closed.";
+  if (courier.value.role === "standby") return "This computer stands by, and answers only the computer that serves the door.";
   return "Courier apps you pair can ask your models over your private network.";
 });
 
@@ -3408,8 +3428,41 @@ onBeforeUnmount(() => {
             <h3>Courier apps</h3>
             <p class="quiet">
               A courier app you bring can ask your models over your private network. It speaks MCP, and only an app you
-              pair here gets in. It never reaches an engine outside this computer, or a picture.
+              pair here gets in. It reaches another computer's models only when two computers run Rusty Business™ and this
+              one serves the door, and it never reaches a picture.
             </p>
+            <fieldset class="makers-pick countries">
+              <legend class="quiet small">How many computers run Rusty Business™?</legend>
+              <label class="maker-check"
+                ><input type="radio" name="courier-computers" :checked="courier.role === 'one'" :disabled="courierBusy" @change="changeCourier('set_courier_role', { role: 'one' })" />
+                One</label
+              >
+              <label class="maker-check"
+                ><input type="radio" name="courier-computers" :checked="courier.role !== 'one'" :disabled="courierBusy" @change="changeCourier('set_courier_role', { role: 'door' })" />
+                Two</label
+              >
+            </fieldset>
+            <template v-if="courier.role !== 'one'">
+              <fieldset class="makers-pick countries">
+                <legend class="quiet small">Which one is this?</legend>
+                <label class="maker-check"
+                  ><input type="radio" name="courier-role" :checked="courier.role === 'door'" :disabled="courierBusy" @change="changeCourier('set_courier_role', { role: 'door' })" />
+                  This one serves the door</label
+                >
+                <label class="maker-check"
+                  ><input type="radio" name="courier-role" :checked="courier.role === 'standby'" :disabled="courierBusy" @change="changeCourier('set_courier_role', { role: 'standby' })" />
+                  This one stands by</label
+                >
+              </fieldset>
+              <p v-if="courier.role === 'standby'" class="quiet small">
+                This computer answers only the computer that serves the door, and turns courier apps away. Pair the two once:
+                select Pair the computer that serves the door, below, and type the code into that computer's Installs tab.
+              </p>
+              <p v-else class="quiet small">
+                This computer's door offers its own models and the standby's. Pair the two once: on the standby, select Pair the
+                computer that serves the door, and type the code it shows into this computer's Installs tab.
+              </p>
+            </template>
             <p v-if="!courier.on" class="gate-ask">
               <span>The courier breaker is off, so the door is closed.</span>
               <button type="button" :disabled="courierBusy" @click="changeCourier('set_courier', { open: true })">Turn on the breaker</button>
@@ -3421,16 +3474,37 @@ onBeforeUnmount(() => {
             <p v-else-if="courier.place" class="small key-file">Listening at <code>{{ courier.place }}</code></p>
             <p v-else-if="courier.address" class="small">Listening on {{ courier.address }}.</p>
             <p v-if="courier.on && courier.error" class="small" role="alert">{{ courier.error }}</p>
-            <h3 class="gap-above">Pair a courier app</h3>
+            <template v-if="courier.role !== 'standby'">
+              <h3 class="gap-above">Copy the connection</h3>
+              <p class="quiet">
+                For an MCP client such as Claude: name it, and copy the command or the JSON into it. The copy holds a new key,
+                which goes straight to the clipboard and is shown nowhere else. The client shows under Paired, where Unpair
+                takes its key away.
+              </p>
+              <form class="rig-fields" @submit.prevent="copyCourierConnection('command')">
+                <label>Client <input v-model="courierClient" type="text" maxlength="60" placeholder="Claude" autocomplete="off" :disabled="courierBusy" /></label>
+                <div class="settings-actions">
+                  <button class="primary" type="submit" :disabled="courierBusy || !courier.place || !courierClient.trim()">Copy the command</button>
+                  <button type="button" :disabled="courierBusy || !courier.place || !courierClient.trim()" @click="copyCourierConnection('json')">Copy the JSON</button>
+                </div>
+              </form>
+              <p v-if="courierCopied" class="small" aria-live="polite">{{ courierCopied }}</p>
+            </template>
+            <h3 class="gap-above">{{ courier.role === "standby" ? "Pair the computer that serves the door" : "Pair a courier app" }}</h3>
             <template v-if="courier.code">
               <p class="courier-code" aria-live="polite">{{ courierCode }}</p>
-              <p class="quiet small">Type this code into the courier app. It works once, for the next {{ courierCountdown }}.</p>
+              <p class="quiet small">
+                Type this code into {{ courier.role === "standby" ? "the Installs tab on the computer that serves the door" : "the courier app" }}. It works
+                once, for the next {{ courierCountdown }}.
+              </p>
               <div class="settings-actions">
                 <button type="button" :disabled="courierBusy" @click="changeCourier('stop_pairing_courier')">Stop pairing</button>
               </div>
             </template>
             <div v-else class="settings-actions">
-              <button class="primary" type="button" :disabled="courierBusy || !courier.on" @click="changeCourier('pair_courier')">Pair a courier app</button>
+              <button class="primary" type="button" :disabled="courierBusy || !courier.on" @click="changeCourier('pair_courier')">
+                {{ courier.role === "standby" ? "Pair the computer that serves the door" : "Pair a courier app" }}
+              </button>
             </div>
             <h3 class="gap-above">Paired</h3>
             <p v-if="!courier.paired.length" class="quiet">None yet.</p>

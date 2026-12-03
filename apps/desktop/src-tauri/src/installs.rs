@@ -501,6 +501,17 @@ pub fn is_install(id: &str) -> bool {
     id.starts_with(PREFIX)
 }
 
+/// The id an install goes by among computers: `install:<id>`.
+pub(crate) fn place_id(install: &str) -> String {
+    format!("{PREFIX}{install}")
+}
+
+/// A model on an install, as a chat or a courier app names it:
+/// `install:<id>/<model>`.
+pub(crate) fn chat_id(install: &str, model: &str) -> String {
+    format!("{}/{model}", place_id(install))
+}
+
 /// The install's id and the model's, from a chat id. The model may hold a
 /// '/'; the install's id never does.
 fn split_id(chat_id: &str) -> Option<(&str, &str)> {
