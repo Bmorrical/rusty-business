@@ -4,6 +4,9 @@
 // there is an API exposed, bring your own courier app, we shape it for my
 // needs to start", "that has a circuit breaker too", and "the api with the
 // courier is an mcp on the RB side that any courier client can connect to".
+// And his, 2026-12-03, for two computers: "it needs to ask the user 1 or 2,
+// and give the mcp connection info they can copy and past to their claude
+// and if 2 which one is doing the mcp, and the other is a standby".
 //
 // Rust keeps the door, and its tests in courier.rs check how it behaves.
 // These fail when courier.rs loses those words or one of those tests, when
@@ -42,10 +45,28 @@ const COURIER_TESTS = [
   'the_door_listens_only_while_the_breaker_and_the_lan_gate_are_on',
   'turning_the_breaker_off_stops_an_answer_part_way',
   'a_courier_app_can_cancel_its_own_question_only',
+  'the_role_is_kept_and_anything_else_reads_as_one_computer',
+  'a_standby_sends_a_courier_app_to_the_door_only_once_its_key_holds',
+  'a_standby_stops_a_courier_apps_question_in_flight',
+  'a_standby_pairs_only_the_computer_that_serves_the_door',
+  'the_door_offers_both_computers_models_and_says_which_answer',
+  'a_standby_that_does_not_answer_is_named_and_its_models_left_out',
+  'one_computer_offers_only_its_own_models_and_asks_only_them',
+  'the_door_passes_a_question_on_one_hop_only',
+  'the_connection_copies_as_a_command_or_as_json',
+  'copying_the_connection_pairs_a_client_whose_key_reaches_only_the_clipboard',
 ];
 
 /** The commands the page may call, each registered in lib.rs. */
-const COMMANDS = ['courier_status', 'set_courier', 'pair_courier', 'stop_pairing_courier', 'unpair_courier'];
+const COMMANDS = [
+  'courier_status',
+  'set_courier',
+  'pair_courier',
+  'stop_pairing_courier',
+  'unpair_courier',
+  'set_courier_role',
+  'copy_courier_connection',
+];
 
 function read(file) {
   return readFileSync(path.join(REPO, file), 'utf8');
@@ -77,6 +98,7 @@ test("courier.rs keeps Brad's words and every test that keeps the door", () => {
     '"no fork. LAN only there is an API exposed, bring your own courier app, we shape it for my needs to start"',
     '"that has a circuit breaker too"',
     '"the api with the courier is an mcp on the RB side that any courier client can connect to"',
+    '"it needs to ask the user 1 or 2, and give the mcp connection info they can copy and past to their claude and if 2 which one is doing the mcp, and the other is a standby"',
   ]) {
     assert.ok(words.includes(quote), `${COURIER} no longer quotes ${quote}`);
   }
@@ -139,6 +161,33 @@ test('the Couriers pane pairs, shows the code, and unpairs', () => {
   }
 });
 
+test('the Couriers pane asks one computer or two, and copies the connection', () => {
+  const app = read(APP);
+  const start = app.indexOf(`settingsTab === 'couriers'" class="settings-pane">`);
+  const pane = app.slice(start, app.indexOf('<div v-else-if="settingsTab', start + 1));
+  for (const part of [
+    'How many computers run Rusty Business™?',
+    "changeCourier('set_courier_role', { role: 'one' })",
+    "changeCourier('set_courier_role', { role: 'door' })",
+    "changeCourier('set_courier_role', { role: 'standby' })",
+    'This one serves the door',
+    'This one stands by',
+    'Copy the connection',
+    "copyCourierConnection('command')",
+    "copyCourierConnection('json')",
+    'Pair the computer that serves the door',
+  ]) {
+    assert.ok(pane.includes(part), `the Couriers pane has lost ${part}`);
+  }
+  // A standby turns courier apps away, so it offers no connection to copy.
+  assert.match(pane, /<template v-if="courier\.role !== 'standby'">\s*<h3 class="gap-above">Copy the connection<\/h3>/, 'a standby offers a connection to copy');
+  // The page sends a name and a form, and is sent the door's state back: the
+  // key goes from Rust to the clipboard, never through the page.
+  const copy = functionOf(app, 'copyCourierConnection');
+  assert.ok(copy.includes('changeCourier("copy_courier_connection", { name, form })'), 'the page copies the connection some other way');
+  assert.doesNotMatch(copy, /navigator\.clipboard|writeText/, 'the page puts the key on the clipboard itself');
+});
+
 test('no key, and no hash of one, can reach the page', () => {
   const courier = read(COURIER);
   for (const name of ['CourierStatus', 'PairedView']) {
@@ -160,7 +209,9 @@ test('SECURITY.md and the desktop README say what the door does', () => {
     'only while both its own breaker, Courier breaker at the foot of the window, and the LAN gate are on',
     'turns away any request that carries an Origin',
     'kept only as its SHA-256',
-    'It reads no chat, no file, and no setting, and reaches no engine outside this computer.',
+    'It reads no chat, no file, and no setting, and reaches no engine outside this computer but the one that stands by',
+    'turns every courier app away',
+    'goes from the app straight to the clipboard',
   ]) {
     assert.ok(security.includes(promise), `SECURITY.md no longer says: ${promise}`);
   }

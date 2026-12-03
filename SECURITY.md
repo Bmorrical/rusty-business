@@ -25,7 +25,7 @@ wrong and what fixed it. It credits you by name unless you ask me not to.
 
 ## What is covered
 
-The app's version is 0.8.7. Its downloads, for a Mac, for Windows, and for
+The app's version is 0.8.8. Its downloads, for a Mac, for Windows, and for
 Linux, are on the newest release on GitHub, built from `main`. Fixes go into `main`,
 then into a new release, and only `main` and the newest release are
 covered.
@@ -138,9 +138,22 @@ I want to hear about:
   can read, and never reaches the page. A paired courier app can list the
   models you turned on and ask one of them a question, and stop only its
   own questions. It reads no chat, no file, and no setting, and reaches no
-  engine outside this computer. The door speaks plain http, so anyone on
+  engine outside this computer but the one that stands by, when two
+  computers run the app (below). The door speaks plain http, so anyone on
   the network can read what crosses it: pair only on a network you trust,
   and unpair a courier app in Settings to take its key away.
+- **Two computers share one door only as you set them.** Settings, Couriers
+  asks how many computers run Rusty Business™. With two, you set one to
+  serve the door and the other to stand by. The standby turns every courier
+  app away and answers only an install paired into it, and it says that it
+  stands by only to a courier app whose key holds. The computer that serves
+  the door pairs into the standby the way one install pairs with another,
+  below, and offers a courier app the standby's models beside its own. It
+  passes such a question on one hop: an install that asks it gets only its
+  own models, so a question never travels further. Copying the connection
+  for an MCP client makes a new key that goes from the app straight to the
+  clipboard, through the system's own copy program. The page never holds
+  it, and Unpair takes it away like any other.
 - **The rig is asked only through the LAN gate.** A model on the rig is
   asked only while the LAN gate is on, at an address on this computer or a
   private network, over plain http, with no proxy and no redirects, and only

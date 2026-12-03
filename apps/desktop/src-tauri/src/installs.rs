@@ -303,6 +303,15 @@ fn rpc(id: &str, method: &str, params: Value) -> Value {
 /// proof before anything in it is read.
 async fn signed(install: &Install, message: &Value) -> Result<reqwest::Response, String> {
     let body = serde_json::to_vec(message).map_err(|error| error.to_string())?;
+    // Copilot, on #82: "Validate the serialized forwarding envelope against
+    // the shared body limit before sending, return an explicit size error".
+    // The other door turns a larger body away before it proves anything.
+    if body.len() > courier::BODY_LIMIT {
+        return Err(format!(
+            "Passed on to {}, the question and the turns before it come to more than 1 MiB, the most a door takes. Start a new chat, or ask with fewer earlier turns.",
+            install.name
+        ));
+    }
     let nonce = fresh()?;
     let said = handshake::sign(
         &install.secret,
@@ -499,6 +508,17 @@ pub(crate) async fn pair(
 /// True for a chat id of a model on another install.
 pub fn is_install(id: &str) -> bool {
     id.starts_with(PREFIX)
+}
+
+/// The id an install goes by among computers: `install:<id>`.
+pub(crate) fn place_id(install: &str) -> String {
+    format!("{PREFIX}{install}")
+}
+
+/// A model on an install, as a chat or a courier app names it:
+/// `install:<id>/<model>`.
+pub(crate) fn chat_id(install: &str, model: &str) -> String {
+    format!("{}/{model}", place_id(install))
 }
 
 /// The install's id and the model's, from a chat id. The model may hold a
@@ -770,6 +790,43 @@ pub(crate) async fn all_models(
         });
     }
     found
+}
+
+/// What the computer that serves the door asks of the computer standing by:
+/// its models, and a question for one of them. The app's engine and the
+/// tests both go through it.
+pub(crate) struct Standby<'a> {
+    pub lan: &'a LanGate,
+    pub breaker: &'a Gate,
+    /// None while nothing is paired into this computer.
+    pub installs: Option<&'a Installs>,
+}
+
+impl Standby<'_> {
+    /// Asks `model`, an `install:<id>/<model>`, with the turns before the
+    /// question, and passes its answer on as it comes.
+    pub(crate) async fn ask(
+        &self,
+        model: &str,
+        before: &[(String, String)],
+        question: &str,
+        stopped: &mut watch::Receiver<bool>,
+        emit: impl FnMut(ChatEvent),
+    ) -> Result<ChatDone, String> {
+        let Some(installs) = self.installs else {
+            return Err("No other computer is paired here.".to_string());
+        };
+        let request = engine::courier_request(model, before, question);
+        run_chat(self.lan, self.breaker, installs, &request, stopped, emit).await
+    }
+
+    /// The models each computer paired in offers, asked now.
+    pub(crate) async fn models(&self) -> Vec<InstallModels> {
+        match self.installs {
+            Some(installs) => all_models(self.lan, self.breaker, installs).await,
+            None => Vec::new(),
+        }
+    }
 }
 
 #[tauri::command]
@@ -1233,6 +1290,317 @@ mod tests {
                 }
                 assert!(engine.stopped.load(Ordering::SeqCst));
                 assert_eq!(*shown.borrow(), "Thinking it over");
+            })
+            .await;
+            fs::remove_dir_all(&pair.place).ok();
+        });
+    }
+
+    /// The engine of the computer that serves the door, as the app's is: its
+    /// own models here, and a model on the computer standing by through
+    /// `Standby`.
+    struct Front<'a> {
+        here: Other,
+        standby: Standby<'a>,
+    }
+
+    impl Answers for Front<'_> {
+        async fn models(&self) -> Result<Vec<String>, String> {
+            self.here.models().await
+        }
+
+        async fn ask(
+            &self,
+            model: &str,
+            before: &[(String, String)],
+            question: &str,
+            stopped: &mut watch::Receiver<bool>,
+            emit: impl FnMut(ChatEvent) + Send,
+        ) -> Result<ChatDone, String> {
+            if is_install(model) {
+                return self
+                    .standby
+                    .ask(model, before, question, stopped, emit)
+                    .await;
+            }
+            self.here.ask(model, before, question, stopped, emit).await
+        }
+
+        async fn others(&self) -> Vec<InstallModels> {
+            self.standby.models().await
+        }
+    }
+
+    const STREAMED: &str = "Accept: application/json, text/event-stream\r\n";
+
+    /// A courier app's request to a door.
+    fn to_door(path: &str, key: Option<&str>, body: &Value, extra: &str) -> String {
+        let body = body.to_string();
+        let auth = key
+            .map(|key| format!("Authorization: Bearer {key}\r\n"))
+            .unwrap_or_default();
+        format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n{auth}{extra}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    /// One request through a door over a pipe, and all that comes back. The
+    /// door is served while the request is written and the reply read, so a
+    /// request or reply larger than the pipe still passes.
+    async fn through(door: &Courier, engine: &impl Answers, request: &str) -> String {
+        let (mut client, mut server) = tokio::io::duplex(64 * 1024);
+        let serving = async move {
+            courier::answer(&mut server, door, engine).await;
+            drop(server);
+        };
+        let talking = async {
+            client.write_all(request.as_bytes()).await.unwrap();
+            let mut reply = String::new();
+            client.read_to_string(&mut reply).await.unwrap();
+            reply
+        };
+        let ((), reply) = tokio::join!(serving, talking);
+        reply
+    }
+
+    fn reply_body(reply: &str) -> Value {
+        serde_json::from_str(&reply[reply.find("\r\n\r\n").unwrap() + 4..]).unwrap()
+    }
+
+    /// The messages a streamed answer carried, in order.
+    fn events(reply: &str) -> Vec<Value> {
+        reply
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .map(|data| serde_json::from_str(data).unwrap())
+            .collect()
+    }
+
+    fn ask_call(id: u64, model: &str, question: &str, before: Value, token: &str) -> Value {
+        json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+            "name": "ask",
+            "arguments": { "model": model, "question": question, "before": before },
+            "_meta": { "progressToken": token }
+        } })
+    }
+
+    // Copilot, on #82: "Validate the serialized forwarding envelope against
+    // the shared body limit before sending, return an explicit size error,
+    // and add a boundary test through both doors." A question the door takes
+    // grows when passed on; at the standby door's limit it goes through, and
+    // one byte past it is turned away here, plainly, before it is sent.
+    #[test]
+    fn a_question_passed_on_is_held_to_the_standby_doors_limit() {
+        block_on(async {
+            let pair = both("door-limit").await;
+            pair.door.set_role(courier::Role::Standby).unwrap();
+            let front = &pair.breaker;
+            front.set_role(courier::Role::Door).unwrap();
+            let breaker = front.breaker();
+            let engine = Front {
+                here: Other::default(),
+                standby: Standby {
+                    lan: &pair.lan,
+                    breaker: &breaker,
+                    installs: Some(&pair.installs),
+                },
+            };
+
+            with_door(&pair, &Other::default(), async {
+                let view = paired(&pair).await;
+                let code = front.start_pairing(Instant::now()).unwrap();
+                let pairing = json!({ "code": code, "name": "Claude" });
+                let reply = through(front, &engine, &to_door("/pair", None, &pairing, "")).await;
+                let key = reply_body(&reply)["key"].as_str().unwrap().to_string();
+                let model = format!("install:{}/phi-4", view.id);
+
+                // What the standby's door is sent: the envelope `run_chat`
+                // builds, its ids as long as `fresh` makes them.
+                let id = "0".repeat(64);
+                let passed_on = |question: &str| {
+                    json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+                        "name": "ask",
+                        "arguments": { "model": "phi-4", "question": question, "before": [] },
+                        "_meta": { "progressToken": id }
+                    } })
+                    .to_string()
+                    .len()
+                };
+                let fits = "a".repeat(courier::BODY_LIMIT - passed_on(""));
+                let over = format!("{fits}a");
+                assert_eq!(passed_on(&fits), courier::BODY_LIMIT);
+                assert_eq!(passed_on(&over), courier::BODY_LIMIT + 1);
+
+                let ask = |number: u64, question: &str| {
+                    let asking = ask_call(number, &model, question, json!([]), "t");
+                    // The door that serves takes both.
+                    assert!(asking.to_string().len() <= courier::BODY_LIMIT);
+                    to_door("/mcp", Some(&key), &asking, STREAMED)
+                };
+
+                let reply = through(front, &engine, &ask(2, &fits)).await;
+                let done = events(&reply).pop().unwrap();
+                assert_eq!(done["id"], 2);
+                assert_eq!(done["result"]["isError"], false);
+                assert_eq!(
+                    done["result"]["content"][0]["text"],
+                    format!("phi-4 heard {fits:?} after []")
+                );
+
+                let reply = through(front, &engine, &ask(3, &over)).await;
+                let done = events(&reply).pop().unwrap();
+                assert_eq!(done["id"], 3);
+                assert_eq!(done["result"]["isError"], true);
+                assert_eq!(
+                    done["result"]["content"][0]["text"],
+                    "Passed on to Upstairs, the question and the turns before it come to more than 1 MiB, the most a door takes. Start a new chat, or ask with fewer earlier turns."
+                );
+            })
+            .await;
+            fs::remove_dir_all(&pair.place).ok();
+        });
+    }
+
+    // Copilot, on #82: no test ran the door's forwarding to the computer
+    // standing by. Two doors here: the one that serves, asked as a courier
+    // app asks it, and the standby, reached over the network, signed.
+    #[test]
+    fn the_door_of_two_passes_the_conversation_to_the_standby_and_the_stop_too() {
+        block_on(async {
+            let pair = both("two-doors").await;
+            pair.door.set_role(courier::Role::Standby).unwrap();
+            // This computer's breaker is its door's, as in the app.
+            let front = &pair.breaker;
+            front.set_role(courier::Role::Door).unwrap();
+            let breaker = front.breaker();
+            let engine = Front {
+                here: Other::default(),
+                standby: Standby {
+                    lan: &pair.lan,
+                    breaker: &breaker,
+                    installs: Some(&pair.installs),
+                },
+            };
+
+            let standing = Other::default();
+            let (view, key) = with_door(&pair, &standing, async {
+                let view = paired(&pair).await;
+                let code = front.start_pairing(Instant::now()).unwrap();
+                let pairing = json!({ "code": code, "name": "Claude" });
+                let reply = through(front, &engine, &to_door("/pair", None, &pairing, "")).await;
+                let key = reply_body(&reply)["key"].as_str().unwrap().to_string();
+
+                // Both computers' models, the standby's asked over the network.
+                let models = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": { "name": "models", "arguments": {} } });
+                let reply =
+                    through(front, &engine, &to_door("/mcp", Some(&key), &models, "")).await;
+                let there = |model: &str| format!("install:{}/{model}", view.id);
+                assert_eq!(
+                    reply_body(&reply)["result"]["structuredContent"]["models"],
+                    json!([
+                        "phi-4",
+                        "maker/model-2",
+                        there("phi-4"),
+                        there("maker/model-2")
+                    ]),
+                    "{reply}"
+                );
+
+                // The whole conversation goes across, and the answer comes
+                // back as it is written.
+                let before = json!([
+                    { "role": "system", "content": "Be brief." },
+                    { "role": "user", "content": "Hi" },
+                    { "role": "assistant", "content": "Hello" },
+                ]);
+                let asking = ask_call(2, &there("maker/model-2"), "And now?", before, "t1");
+                let reply = through(
+                    front,
+                    &engine,
+                    &to_door("/mcp", Some(&key), &asking, STREAMED),
+                )
+                .await;
+                let said = "maker/model-2 heard \"And now?\" after [system user assistant]";
+                let messages = events(&reply);
+                assert_eq!(messages.len(), 3, "{reply}");
+                let mut shown = String::new();
+                for note in &messages[..2] {
+                    assert_eq!(note["method"], "notifications/progress");
+                    assert_eq!(note["params"]["progressToken"], "t1");
+                    shown.push_str(note["params"]["message"].as_str().unwrap());
+                }
+                assert_eq!(shown, said);
+                assert_eq!(messages[2]["id"], 2);
+                assert_eq!(messages[2]["result"]["isError"], false);
+                assert_eq!(messages[2]["result"]["content"][0]["text"], said);
+                (view, key)
+            })
+            .await;
+
+            // The courier app stops a question: the standby's stops too, and
+            // what came before the stop comes back.
+            let waiting = Other {
+                waits: true,
+                ..Other::default()
+            };
+            with_door(&pair, &waiting, async {
+                let model = format!("install:{}/phi-4", view.id);
+                let asking = ask_call(3, &model, "Long one?", json!([]), "t2");
+                let (mut client, mut server) = tokio::io::duplex(64 * 1024);
+                client
+                    .write_all(to_door("/mcp", Some(&key), &asking, STREAMED).as_bytes())
+                    .await
+                    .unwrap();
+                let engine = &engine;
+                let serving = async move {
+                    courier::answer(&mut server, front, engine).await;
+                    drop(server);
+                };
+                let reading = async {
+                    let mut seen = Vec::new();
+                    let mut piece = [0u8; 1024];
+                    while !String::from_utf8_lossy(&seen).contains("Thinking it over") {
+                        let read = client.read(&mut piece).await.unwrap();
+                        assert!(read > 0, "the door closed before any words came");
+                        seen.extend_from_slice(&piece[..read]);
+                    }
+                    let cancel = json!({ "jsonrpc": "2.0", "method": "notifications/cancelled",
+                        "params": { "requestId": 3 } });
+                    let said =
+                        through(front, engine, &to_door("/mcp", Some(&key), &cancel, "")).await;
+                    assert!(said.starts_with("HTTP/1.1 202"), "{said}");
+                    client.read_to_end(&mut seen).await.unwrap();
+                    String::from_utf8(seen).unwrap()
+                };
+                let ((), reply) = tokio::time::timeout(Duration::from_secs(10), async {
+                    tokio::join!(serving, reading)
+                })
+                .await
+                .expect("the stop never came back");
+                for _ in 0..50 {
+                    if waiting.stopped.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                assert!(
+                    waiting.stopped.load(Ordering::SeqCst),
+                    "the standby's question went on"
+                );
+                let messages = events(&reply);
+                assert_eq!(
+                    messages[0]["params"]["message"], "Thinking it over",
+                    "{reply}"
+                );
+                let last = messages.last().unwrap();
+                assert_eq!(last["id"], 3);
+                assert_eq!(last["result"]["isError"], true);
+                assert_eq!(
+                    last["result"]["content"][0]["text"],
+                    "The question was stopped. What came before it stopped:\n\nThinking it over"
+                );
             })
             .await;
             fs::remove_dir_all(&pair.place).ok();
