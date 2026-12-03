@@ -19,7 +19,7 @@ No version went out as 0.1.0, 0.4.0, or 0.8.2.
 **New**
 
 - **Two computers behind one door.** Settings, Couriers asks how many computers run Rusty Business™. With one, nothing changes. With two, you set one to serve the courier door and the other to stand by, and pair the first into the second under Installs. The door then offers a courier app both computers' models, and passes a question for the standby's models on to it. The standby turns courier apps away and tells them to ask the computer that serves the door.
-- **Copy the connection.** On the computer that serves the door, name an MCP client such as Claude, then copy a `claude mcp add` command or the MCP JSON to paste into it. The copy holds a new key, made for that client, which goes straight to the clipboard and is shown nowhere else. The client shows under Paired, where Unpair takes the key away.
+- **Copy the connection.** In Settings, Couriers, name an MCP client such as Claude, then copy a `claude mcp add` command or the MCP JSON to paste into it. The copy holds a new key, made for that client, which goes straight to the clipboard and is shown nowhere else. The client shows under Paired, where Unpair takes the key away. With two computers, copy it on the one that serves the door.
 
 **Fixed**
 

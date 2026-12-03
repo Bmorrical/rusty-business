@@ -603,7 +603,7 @@ impl Courier {
     /// Pairs an MCP client named in the window and puts its connection, key
     /// and all, on the clipboard: `form` is "command" or "json". When the
     /// clipboard cannot take it, the new pairing is undone, so no key is
-    /// left that nobody holds.
+    /// left that nobody holds; when even that fails, the error says so.
     pub(crate) fn copy_connection(
         &self,
         name: &str,
@@ -619,8 +619,12 @@ impl Courier {
         let (id, key) = self.mint(name)?;
         let text = connection_text(&place, &key, form).unwrap_or_default();
         if let Err(error) = clipboard(&text) {
-            let _ = self.unpair(&id);
-            return Err(error);
+            return Err(match self.unpair(&id) {
+                Ok(()) => error,
+                Err(left) => format!(
+                    "{error} {left} The new client shows under Paired with a key nobody holds; Unpair it there."
+                ),
+            });
         }
         Ok(())
     }
@@ -733,6 +737,21 @@ fn through(mut command: std::process::Command, text: &str) -> bool {
     child.wait().is_ok_and(|done| done.success()) && written
 }
 
+/// The system's own folders for Linux's copy programs. The copy holds a key,
+/// so a program is run from one of these by its whole path, as pbcopy and
+/// clip.exe are on the Mac and Windows, and never looked up on PATH.
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
+const SYSTEM_FOLDERS: [&str; 3] = ["/usr/bin", "/bin", "/usr/local/bin"];
+
+/// The program's whole path in the first of these folders that holds it.
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
+fn system_program(folders: &[&str], name: &str) -> Option<PathBuf> {
+    folders
+        .iter()
+        .map(|folder| Path::new(folder).join(name))
+        .find(|path| path.is_file())
+}
+
 /// Puts text on this computer's clipboard with the system's own program, so
 /// the key never passes through the page. No new package.
 fn to_clipboard(text: &str) -> Result<(), String> {
@@ -750,17 +769,19 @@ fn to_clipboard(text: &str) -> Result<(), String> {
         through(command, text)
     };
     #[cfg(not(any(target_os = "macos", windows)))]
-    let copied = through(Command::new("wl-copy"), text)
-        || {
-            let mut xclip = Command::new("xclip");
-            xclip.args(["-selection", "clipboard"]);
-            through(xclip, text)
-        }
-        || {
-            let mut xsel = Command::new("xsel");
-            xsel.args(["--clipboard", "--input"]);
-            through(xsel, text)
-        };
+    let copied = [
+        ("wl-copy", &[][..]),
+        ("xclip", &["-selection", "clipboard"][..]),
+        ("xsel", &["--clipboard", "--input"][..]),
+    ]
+    .into_iter()
+    .any(|(name, args)| {
+        system_program(&SYSTEM_FOLDERS, name).is_some_and(|program| {
+            let mut command = Command::new(program);
+            command.args(args);
+            through(command, text)
+        })
+    });
     if copied {
         Ok(())
     } else {
@@ -1045,24 +1066,29 @@ impl Answers for AppEngine {
         // A model on the computer standing by goes to it, signed, and its
         // answer comes back the same way. Only the door asks this (`ask`).
         if installs::is_install(model) {
-            let Some(paired) = self.0.try_state::<installs::Installs>() else {
-                return Err("No other computer is paired here.".to_string());
-            };
+            let paired = self.0.try_state::<installs::Installs>();
             let breaker = self.0.state::<Courier>().breaker();
-            let request = crate::engine::courier_request(model, before, question);
-            return installs::run_chat(&lan, &breaker, &paired, &request, stopped, emit).await;
+            let standby = installs::Standby {
+                lan: &lan,
+                breaker: &breaker,
+                installs: paired.as_deref(),
+            };
+            return standby.ask(model, before, question, stopped, emit).await;
         }
         let chats = self.0.state::<Chats>();
         crate::engine::courier_ask(&lan, &chats, model, before, question, stopped, emit).await
     }
 
     async fn others(&self) -> Vec<installs::InstallModels> {
-        let Some(paired) = self.0.try_state::<installs::Installs>() else {
-            return Vec::new();
-        };
+        let paired = self.0.try_state::<installs::Installs>();
         let lan = self.0.state::<LanGate>();
         let breaker = self.0.state::<Courier>().breaker();
-        installs::all_models(&lan, &breaker, &paired).await
+        let standby = installs::Standby {
+            lan: &lan,
+            breaker: &breaker,
+            installs: paired.as_deref(),
+        };
+        standby.models().await
     }
 }
 
@@ -1454,6 +1480,7 @@ where
                     question,
                     progress,
                     two,
+                    courier_app,
                 },
                 streamed,
             )
@@ -1470,6 +1497,8 @@ struct Asked {
     progress: Option<Value>,
     /// Asked of the door of two, by a courier app.
     two: bool,
+    /// Asked by a courier app, not by the computer paired into this one.
+    courier_app: bool,
 }
 
 /// The models tool's answer. The door of two, asked by a courier app, also
@@ -1554,6 +1583,7 @@ async fn ask<S, E>(
         question,
         progress,
         two,
+        courier_app,
     } = asked;
     let say = async |stream: &mut S, result: Value| {
         let message = rpc_result(&id, result);
@@ -1584,6 +1614,14 @@ async fn ask<S, E>(
         return;
     }
     let _in_flight = InFlight { courier, key };
+    // Checked again once the question is among those in flight: a switch to
+    // standby that came between the door's check and here would not have
+    // seen it to stop it. Standing by sets the role before it looks.
+    if courier_app && courier.role() == Role::Standby {
+        let said = json!({ "error": STANDBY, "standby": true });
+        let _ = send(stream, 403, Some(&said), extra).await;
+        return;
+    }
     if streamed {
         let head =
             format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n{COMMON}{extra}\r\n");
@@ -2789,6 +2827,52 @@ mod tests {
     }
 
     #[test]
+    fn a_question_recorded_after_the_switch_to_standby_is_turned_away() {
+        // Copilot, on #82: the door checks the role before the question is
+        // recorded, so a switch between the two found nothing to stop.
+        let (courier, place) = courier("standby-late", true);
+        let key = paired(&courier);
+        let who = courier.who(&key).unwrap();
+        courier.set_role(Role::Standby).unwrap();
+        let late = |courier_app: bool, streamed: bool| {
+            let engine = Fake::default();
+            let asked = Asked {
+                id: json!(1),
+                model: "phi-4".to_string(),
+                before: Vec::new(),
+                question: "Late?".to_string(),
+                progress: None,
+                two: false,
+                courier_app,
+            };
+            let reply = block_on(async {
+                let (mut client, mut server) = duplex(64 * 1024);
+                ask(&mut server, &courier, &engine, (&who, ""), asked, streamed).await;
+                drop(server);
+                let mut reply = String::new();
+                client.read_to_string(&mut reply).await.unwrap();
+                reply
+            });
+            (reply, engine.asked.load(Ordering::SeqCst))
+        };
+        for streamed in [false, true] {
+            let (reply, asked) = late(true, streamed);
+            assert_eq!(status_of(&reply), 403, "{reply}");
+            assert_eq!(
+                body_of(&reply),
+                json!({ "error": STANDBY, "standby": true })
+            );
+            assert!(!asked, "{reply}");
+            assert!(lock(&courier.0.asks).is_empty());
+        }
+        // The computer paired into the standby still asks.
+        let (reply, asked) = late(false, false);
+        assert_eq!(status_of(&reply), 200, "{reply}");
+        assert!(asked, "{reply}");
+        fs::remove_dir_all(place).ok();
+    }
+
+    #[test]
     fn a_standby_pairs_only_the_computer_that_serves_the_door() {
         let (courier, place) = courier("standby-pair", true);
         courier.set_role(Role::Standby).unwrap();
@@ -3056,6 +3140,43 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_program_runs_by_its_whole_path_from_the_systems_folders() {
+        let place = folder("copy-program");
+        let (first, second) = (place.join("first"), place.join("second"));
+        fs::create_dir_all(first.join("xsel")).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        fs::write(second.join("xsel"), "").unwrap();
+        fs::write(second.join("wl-copy"), "").unwrap();
+        fs::write(first.join("wl-copy"), "").unwrap();
+        let folders = [first.to_str().unwrap(), second.to_str().unwrap()];
+
+        // The first folder that holds it wins, and a folder by that name is
+        // not a program.
+        assert_eq!(
+            system_program(&folders, "wl-copy"),
+            Some(first.join("wl-copy"))
+        );
+        assert_eq!(system_program(&folders, "xsel"), Some(second.join("xsel")));
+        assert_eq!(system_program(&folders, "xclip"), None);
+        assert!(SYSTEM_FOLDERS.iter().all(|folder| folder.starts_with('/')));
+
+        // No copy program is named for PATH to find.
+        let copies = include_str!("courier.rs")
+            .split_once("fn to_clipboard(")
+            .and_then(|(_, rest)| rest.split_once("\n}\n"))
+            .expect("the clipboard code")
+            .0;
+        for bare in [
+            "Command::new(\"wl-copy",
+            "Command::new(\"xclip",
+            "Command::new(\"xsel",
+        ] {
+            assert!(!copies.contains(bare), "{bare} is looked up on PATH");
+        }
+        fs::remove_dir_all(place).ok();
+    }
+
+    #[test]
     fn copying_the_connection_pairs_a_client_whose_key_reaches_only_the_clipboard() {
         let (courier, place) = courier("copy", true);
         let engine = Fake::default();
@@ -3121,6 +3242,32 @@ mod tests {
                 .unwrap_err(),
             "No clipboard."
         );
+        assert_eq!(courier.status(Instant::now()).paired.len(), 1);
+        assert_eq!(kept(&place.join("couriers.json")).len(), 1);
+
+        // Copilot, on #82: when the list cannot be written to undo it, the
+        // error says so and points to Paired, where Unpair takes it away.
+        let blocked = place.join("couriers.part");
+        let said = courier
+            .copy_connection("Claude 2", "json", |_: &str| {
+                fs::create_dir(&blocked).unwrap();
+                Err("No clipboard.".to_string())
+            })
+            .unwrap_err();
+        fs::remove_dir(&blocked).unwrap();
+        assert!(
+            said.starts_with("No clipboard. The app could not keep the courier apps paired: "),
+            "{said}"
+        );
+        assert!(
+            said.ends_with(
+                "The new client shows under Paired with a key nobody holds; Unpair it there."
+            ),
+            "{said}"
+        );
+        let left = courier.status(Instant::now()).paired;
+        let stuck = left.iter().find(|entry| entry.name == "Claude 2").unwrap();
+        courier.unpair(&stuck.id).unwrap();
         assert_eq!(courier.status(Instant::now()).paired.len(), 1);
         assert_eq!(kept(&place.join("couriers.json")).len(), 1);
 
