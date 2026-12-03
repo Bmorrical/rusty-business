@@ -14,7 +14,15 @@ alone. A release that is out is never changed, so their notes are here.
 
 No version went out as 0.1.0, 0.4.0, or 0.8.2.
 
+## 0.8.8
+
+**Fixed**
+
+- **Two copies of the app open at once.** A second copy, opened while the first was downloading a model or the engine, cleared that download's files as it started, and the download failed. Now one download runs at a time across every copy open on the computer: a second copy says another download is running, and it never clears files a download is using.
+
 ## 0.8.7
+
+Released 2026-12-02.
 
 **New**
 

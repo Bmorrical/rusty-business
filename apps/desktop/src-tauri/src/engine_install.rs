@@ -464,7 +464,7 @@ async fn install_from(
     if !has_runtime(&install.runtime) {
         return Err(NO_RUNTIME.to_string());
     }
-    let mut turn = downloads.turn("engine").ok_or_else(|| BUSY.to_string())?;
+    let mut turn = downloads.turn("engine")?.ok_or_else(|| BUSY.to_string())?;
     let ran = match fetch(gate, &mut turn.cancel, pin, opened, &mut report).await {
         Ok(Some(archive)) => {
             let staged = turn.staged.clone();
@@ -485,7 +485,7 @@ async fn install_from(
     };
     // The turn is given back only once its folder is cleared, so the clearing
     // never reaches the folder of a download that takes the next turn.
-    downloads.clear();
+    turn.clear();
     drop(turn);
     match ran {
         Ok(Ran::Whole) => Ok(whole),
@@ -989,7 +989,7 @@ mod tests {
             )
             .expect("the worker is waited on");
         let cleared = install
-            .find("downloads.clear();")
+            .find("turn.clear();")
             .expect("the folder is cleared");
         let given_back = install.find("drop(turn);").expect("the turn is given back");
         assert!(waited < cleared && cleared < given_back);
@@ -1235,7 +1235,11 @@ mod tests {
     #[test]
     fn one_download_at_a_time() {
         let bench = bench("windows", true);
-        let held = bench.downloads.turn("a-model").expect("the first turn");
+        let held = bench
+            .downloads
+            .turn("a-model")
+            .unwrap()
+            .expect("the first turn");
         let bytes = engine_archive();
         assert_eq!(
             bench.run(&bytes, &bytes, &mut Vec::new()),
