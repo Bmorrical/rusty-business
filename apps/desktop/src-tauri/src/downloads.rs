@@ -15,7 +15,8 @@
 //!   throws the whole download away;
 //! - the models folder is only added to: a finished model moves in whole, and
 //!   only where there is no folder for it yet;
-//! - one download at a time, and Cancel stops it and leaves nothing behind;
+//! - one download at a time, even with two copies of the app open, and Cancel
+//!   stops it and leaves nothing behind;
 //! - nothing is asked for while the outbound gate is off, and turning it off
 //!   stops a download as Cancel does, then says why.
 //!
@@ -755,6 +756,11 @@ pub struct DownloadReport {
 pub struct Downloads {
     /// The app's own folder for downloads still being put together.
     staging: PathBuf,
+    /// The file beside that folder that a download holds locked for as long
+    /// as it runs, so a second copy of the app open on this computer never
+    /// takes a turn or clears the folder under it. It sits outside the
+    /// folder, so a download still leaves nothing in it.
+    lock: PathBuf,
     /// The running download's Cancel, when one is running.
     running: Mutex<Option<ActiveDownload>>,
 }
@@ -762,6 +768,10 @@ pub struct Downloads {
 struct ActiveDownload {
     cancel: watch::Sender<bool>,
     remote: bool,
+    /// The locked file beside the app's own folder, held by a download onto
+    /// this computer and let go with the slot. A download onto another
+    /// install stages nothing, so it holds none.
+    _held: Option<fs::File>,
 }
 
 /// Frees the slot when a download ends, however it ends.
@@ -777,7 +787,7 @@ impl Drop for Running<'_> {
 /// than a model: the engine, in `engine_install.rs`. The turn is given back
 /// when this is dropped, however the work ends.
 pub(crate) struct Turn<'a> {
-    _running: Running<'a>,
+    running: Running<'a>,
     /// Told when Cancel is pressed, or when the WAN gate is turned off.
     pub cancel: watch::Receiver<bool>,
     /// A folder of the app's own to put the download together in. `clear`
@@ -785,36 +795,75 @@ pub(crate) struct Turn<'a> {
     pub staged: PathBuf,
 }
 
+impl Turn<'_> {
+    /// Throws away what downloads left in the app's own folder, under the
+    /// lock this turn holds.
+    pub(crate) fn clear(&self) {
+        self.running.0.sweep();
+    }
+}
+
 impl Downloads {
     pub fn new(staging: PathBuf) -> Self {
+        let mut lock = staging.clone().into_os_string();
+        lock.push(".lock");
         Self {
             staging,
+            lock: PathBuf::from(lock),
             running: Mutex::new(None),
         }
     }
 
     /// Takes the one turn at downloading, or none while a download is
-    /// running. What stopped part way before is thrown away first. `name`
+    /// running, in this copy of the app or in another one open on this
+    /// computer. What stopped part way before is thrown away first. `name`
     /// names the folder the download is put together in.
-    pub(crate) fn turn(&self, name: &str) -> Option<Turn<'_>> {
+    pub(crate) fn turn(&self, name: &str) -> Result<Option<Turn<'_>>, String> {
         let cancel = {
             let mut slot = self.slot();
             if slot.is_some() {
-                return None;
+                return Ok(None);
             }
+            let Some(held) = self.lock()? else {
+                return Ok(None);
+            };
             let (sender, receiver) = watch::channel(false);
             *slot = Some(ActiveDownload {
                 cancel: sender,
                 remote: false,
+                _held: Some(held),
             });
             receiver
         };
-        self.clear();
-        Some(Turn {
-            _running: Running(self),
+        let running = Running(self);
+        self.sweep();
+        Ok(Some(Turn {
+            running,
             cancel,
             staged: self.staging.join(format!("{STAGED}{name}")),
-        })
+        }))
+    }
+
+    /// Locks the file beside the app's own folder, which no other copy of the
+    /// app open on this computer can then lock until it is let go. None while
+    /// another download holds it, in this copy or another one.
+    fn lock(&self) -> Result<Option<fs::File>, String> {
+        let cannot =
+            |error: std::io::Error| format!("The app could not write the download: {error}.");
+        if let Some(beside) = self.lock.parent() {
+            fs::create_dir_all(beside).map_err(cannot)?;
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&self.lock)
+            .map_err(cannot)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(error)) => Err(cannot(error)),
+        }
     }
 
     fn slot(&self) -> MutexGuard<'_, Option<ActiveDownload>> {
@@ -864,6 +913,7 @@ impl Downloads {
                 *slot = Some(ActiveDownload {
                     cancel: sender,
                     remote: true,
+                    _held: None,
                 });
                 receiver
             };
@@ -875,8 +925,21 @@ impl Downloads {
 
     /// Throws away what downloads left in the app's own folder: a download
     /// that stopped, failed, or was running when the app last quit. Nothing
-    /// outside that folder is touched, and a link is removed, not followed.
+    /// is thrown away while a download holds the lock, in this copy of the
+    /// app or in another one open on this computer.
     pub fn clear(&self) {
+        // A folder that is not there holds nothing, and is not made here.
+        if !self.staging.is_dir() {
+            return;
+        }
+        if let Ok(Some(_held)) = self.lock() {
+            self.sweep();
+        }
+    }
+
+    /// Clears the app's own folder, by a caller that holds the lock. Nothing
+    /// outside that folder is touched, and a link is removed, not followed.
+    fn sweep(&self) {
         let Ok(entries) = fs::read_dir(&self.staging) else {
             return;
         };
@@ -915,10 +978,14 @@ impl Downloads {
                 Step::Cannot(why) => return Err(sentence(why, &name, facts.needed)),
                 Step::Fetch => {}
             }
+            let Some(held) = self.lock()? else {
+                return Err(sentence(Why::Busy, &name, 0));
+            };
             let (sender, receiver) = watch::channel(false);
             *slot = Some(ActiveDownload {
                 cancel: sender,
                 remote: false,
+                _held: Some(held),
             });
             receiver
         };
@@ -930,7 +997,7 @@ impl Downloads {
         // Staged under the cache's name on every system, so `clear` knows it.
         let staged = self.staging.join(models::folder_name(&pin.id));
         let folder = layout.folder_name(&pin.id);
-        self.clear();
+        self.sweep();
         let fetched = fetch_model(pin, layout, &staged, &mut open, &mut cancel, &mut report).await;
         let result = match fetched {
             Ok(Fetched::Whole) => move_in(&staged, &hub, &folder, &name).map(|()| DownloadReport {
@@ -943,7 +1010,7 @@ impl Downloads {
             }),
             Err(error) => Err(error),
         };
-        self.clear();
+        self.sweep();
         result
     }
 
@@ -999,10 +1066,14 @@ impl Downloads {
                 Step::Cannot(why) => return Err(sentence(why, name, facts.needed)),
                 Step::Fetch => {}
             }
+            let Some(held) = self.lock()? else {
+                return Err(sentence(Why::Busy, name, 0));
+            };
             let (sender, receiver) = watch::channel(false);
             *slot = Some(ActiveDownload {
                 cancel: sender,
                 remote: false,
+                _held: Some(held),
             });
             receiver
         };
@@ -1017,7 +1088,7 @@ impl Downloads {
         };
         // Staged under the cache's kind of name, so `clear` knows it.
         let staged = self.staging.join(models::folder_name(&pin.id));
-        self.clear();
+        self.sweep();
         let fetched = match fs::create_dir_all(&staged) {
             Ok(()) => fetch_files(pin, &staged, &mut gated, &mut cancel, &mut report).await,
             Err(error) => Err(format!("The app could not write the download: {error}.")),
@@ -1034,7 +1105,7 @@ impl Downloads {
             }),
             Err(error) => Err(error),
         };
-        self.clear();
+        self.sweep();
         result
     }
 }
@@ -1185,7 +1256,11 @@ mod tests {
         let downloads = Downloads::new(PathBuf::new());
         for remote in [false, true] {
             let (cancel, signal) = watch::channel(false);
-            *downloads.slot() = Some(ActiveDownload { cancel, remote });
+            *downloads.slot() = Some(ActiveDownload {
+                cancel,
+                remote,
+                _held: None,
+            });
             downloads.stop_local();
             assert_eq!(*signal.borrow(), !remote);
             downloads.stop();
@@ -2638,6 +2713,7 @@ mod tests {
         *place.downloads.slot() = Some(ActiveDownload {
             cancel: watch::channel(false).0,
             remote: false,
+            _held: None,
         });
         let (asked, open) = never_asked();
         let error = block_on(place.downloads.download(
@@ -2658,6 +2734,112 @@ mod tests {
             place.downloads.slot().is_some(),
             "the running download keeps its slot"
         );
+    }
+
+    // Nothing stops two copies of the app being open at once, and both use
+    // one folder for downloads. The turn is taken under a lock on a file
+    // beside that folder, so a second copy can neither take a turn nor clear
+    // the folder while the first copy holds one.
+    #[test]
+    fn a_second_copy_of_the_app_waits_for_the_first_copys_turn() {
+        let place = place();
+        let other = Downloads::new(place.staging.clone());
+        let files = files();
+        let pins = vec![pin_for(PHI, &files)];
+        let turn = place
+            .downloads
+            .turn("engine")
+            .unwrap()
+            .expect("the first turn");
+        let inside = turn.staged.join("inside");
+        fs::create_dir_all(&inside).unwrap();
+
+        assert!(other.turn("engine").unwrap().is_none(), "no second turn");
+        let busy = "Another model is downloading, and the app downloads one at a time.";
+        let (asked, open) = never_asked();
+        let error = block_on(other.download(
+            PHI,
+            &pins,
+            Layout::Hub,
+            Some(place.hub.clone()),
+            open,
+            |_| {},
+        ))
+        .unwrap_err();
+        assert_eq!(error, busy);
+        assert!(asked.lock().unwrap().is_empty());
+        let (asked, open) = never_asked();
+        let error = block_on(other.download_own(
+            &Gate::at(true),
+            &pins[0],
+            "Phi-4",
+            &place.hub,
+            "phi-4",
+            open,
+            |_| {},
+        ))
+        .unwrap_err();
+        assert_eq!(error, busy);
+        assert!(asked.lock().unwrap().is_empty());
+        assert!(!other.running(), "a refused download keeps no slot");
+
+        other.clear();
+        assert!(inside.is_dir(), "the second copy's start leaves it");
+        place.downloads.clear();
+        assert!(inside.is_dir(), "and so does a clear in the first copy");
+        turn.clear();
+        assert!(!inside.exists(), "the turn itself clears its own folder");
+        fs::create_dir_all(&inside).unwrap();
+
+        drop(turn);
+        other.clear();
+        assert!(
+            everything_in(&place.staging).is_empty(),
+            "once the turn is given back, the next start clears what it left"
+        );
+        assert!(other.turn("engine").unwrap().is_some(), "the turn is free");
+        assert!(!other.running(), "and given back again");
+    }
+
+    #[test]
+    fn a_second_copy_of_the_app_never_clears_a_running_download() {
+        let place = place();
+        let other = Downloads::new(place.staging.clone());
+        let files = files();
+        let pins = vec![pin_for(PHI, &files)];
+        let staged = place.staging.join(models::folder_name(PHI));
+        let mut serve = serving(files.clone(), Arc::new(Mutex::new(Vec::new())));
+        let mut calls = 0;
+        let mut seen = Vec::new();
+        // Once the first file is in, a second copy of the app starts.
+        let open = |url: String| {
+            calls += 1;
+            if calls == 2 {
+                seen.push(other.turn("engine").unwrap().is_none());
+                other.clear();
+                seen.push(staged.is_dir());
+            }
+            serve(url)
+        };
+        let report = block_on(place.downloads.download(
+            PHI,
+            &pins,
+            Layout::Hub,
+            Some(place.hub.clone()),
+            open,
+            |_| {},
+        ));
+        assert_eq!(
+            report,
+            Ok(DownloadReport {
+                whole: true,
+                stopped: false
+            })
+        );
+        assert_eq!(seen, [true, true], "no second turn, and nothing cleared");
+        assert_eq!(names(&models::models_in(&place.hub)), ["Phi-4"]);
+        assert!(everything_in(&place.staging).is_empty());
+        assert!(other.turn("engine").unwrap().is_some(), "the turn is free");
     }
 
     #[test]
@@ -2861,6 +3043,8 @@ mod tests {
             "a link is removed, not followed"
         );
         Downloads::new(root.join("not-there")).clear();
+        assert!(!root.join("not-there").exists(), "no folder is made");
+        assert!(!root.join("not-there.lock").exists(), "and no lock");
     }
 
     #[test]

@@ -27,6 +27,7 @@ No version went out as 0.1.0, 0.4.0, or 0.8.2.
 - **Folder paths on Windows.** A project's folder tools now show a path with forward slashes on Windows too, so a model can hand it back as it was shown.
 - **The engine ends with the app on Windows.** Before, the engine stopped only on a clean quit. Ended any other way, by Task Manager, a crash, or an installer, the app left the engine running, holding its files and port 8080. Now Windows ends the engine when the app ends, however it ends.
 - **The key path message on Windows.** When an outside engine's key path is not whole, Windows is now told to start it with a drive such as C:\ or with ~\, not with / or ~/.
+- **Two copies of the app open at once.** A second copy, opened while the first was downloading a model or the engine, cleared that download's files as it started, and the download failed. Now one download runs at a time across every copy open on the computer: a second copy says another download is running, and it never clears files a download is using.
 
 ## 0.8.6
 
