@@ -25,7 +25,7 @@ wrong and what fixed it. It credits you by name unless you ask me not to.
 
 ## What is covered
 
-The app's version is 0.8.8. Its downloads, for a Mac, for Windows, and for
+The app's version is 0.8.9. Its downloads, for a Mac, for Windows, and for
 Linux, are on the newest release on GitHub, built from `main`. Fixes go into `main`,
 then into a new release, and only `main` and the newest release are
 covered.
@@ -191,7 +191,10 @@ I want to hear about:
   secret is never taken as a courier app's key. One install asks another
   only while its own Courier breaker and LAN gate are on, and the other
   answers only while its own are; turning either off stops an answer under
-  way. The other install asks only the models it runs itself, never a
+  way. Check the door, under Installs, opens one connection to the address
+  you typed and closes it with nothing sent, to say whether that door is
+  open. It goes only to numbers on your private network, and only while the
+  Courier breaker and the LAN gate are on. The other install asks only the models it runs itself, never a
   third install, and a picture never goes to it. The proof shows who
   answered, but the words are not sealed: anyone on the network can read
   what crosses plain http, so pair only on a network you trust, and unpair

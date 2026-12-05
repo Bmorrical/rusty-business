@@ -205,6 +205,7 @@ pub fn run() {
             courier::copy_courier_connection,
             installs::installs_status,
             installs::pair_install,
+            installs::knock_install,
             installs::unpair_install,
             installs::install_models,
             makers::makers_status,

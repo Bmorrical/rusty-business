@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { canPair, installModels, installsLine, isInstall, troubleOf } from "./installs.js";
+import { canKnock, canPair, installModels, installsLine, isInstall, troubleOf } from "./installs.js";
 
 // Brad, 2026-11-25: "one [Rusty Business™] can talk to another [Rusty
 // Business™] on the same LAN, it has it's own connection handshake", and
@@ -43,4 +43,12 @@ test("pairing needs an address, the six-digit code, and a name", () => {
   assert.ok(!canPair({ address: "192.168.1.20", code: "12345", name: "Upstairs" }));
   assert.ok(!canPair({ address: "192.168.1.20", code: "123456", name: " " }));
   assert.ok(!canPair(null));
+});
+
+// Brad, 2026-12-04: "they both have lan gate open", and "can they talk?".
+test("checking the other door needs only its address", () => {
+  assert.ok(canKnock({ address: "192.168.1.20", code: "", name: "" }));
+  assert.ok(canKnock({ address: " 192.168.1.20:4710 " }));
+  assert.ok(!canKnock({ address: " ", code: "123456", name: "Upstairs" }));
+  assert.ok(!canKnock(null));
 });

@@ -454,6 +454,14 @@ install, and then to you. The other install answers with its own models.
    address (such as `192.168.1.20`), the code, and a name for it, and
    select **Pair**.
 
+**Check the door**, beside Pair, says whether this computer can reach the
+other's door, from the address alone. A door that is closed means the LAN
+gate or the Courier breaker is off on the other computer. One that does not
+answer means the address is wrong, or the other computer's firewall turns
+this one away: on Windows, allow Rusty Business™ on private networks when
+Windows asks, the first time the door opens. The check opens one connection
+and sends nothing.
+
 Its models join the models you can pick in the chat, named after the
 install, and each answers in its turn there. Each question is signed, and
 each answer is shown only once it proves it came from the install you

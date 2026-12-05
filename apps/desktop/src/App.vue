@@ -142,7 +142,7 @@ import {
   withoutModel,
   withSlices,
 } from "./rig.js";
-import { canPair, installModels as installOffered, installsLine, troubleOf } from "./installs.js";
+import { canKnock, canPair, installModels as installOffered, installsLine, troubleOf } from "./installs.js";
 import { LIMIT_LEAST, LIMIT_MOST, limitOf, switchWord } from "./rules.js";
 
 // The page only works inside the app's own window, where Rust answers.
@@ -240,6 +240,7 @@ const installFound = ref([]);
 const installDraft = ref({ address: "", code: "", name: "" });
 const installBusy = ref(false);
 const installNote = ref("");
+const installKnock = ref(null);
 // The orchestrator's rules: coded in Rust, each with its toggle, and the
 // runner's time limit.
 const rulesView = ref({ rules: [], limitMinutes: 30 });
@@ -818,11 +819,27 @@ async function readInstalls() {
   }
 }
 
+/** Knocks on another install's door, to say whether pairing can reach it. */
+async function knockInstall() {
+  if (installBusy.value || !canKnock(installDraft.value)) return;
+  installBusy.value = true;
+  installNote.value = "";
+  installKnock.value = null;
+  try {
+    installKnock.value = await invoke("knock_install", { address: installDraft.value.address.trim() });
+  } catch (error) {
+    installNote.value = String(error);
+  } finally {
+    installBusy.value = false;
+  }
+}
+
 /** Pairs with another install, with the code its window shows. */
 async function pairInstall() {
   if (installBusy.value || !canPair(installDraft.value)) return;
   installBusy.value = true;
   installNote.value = "";
+  installKnock.value = null;
   try {
     const draft = installDraft.value;
     installs.value = await invoke("pair_install", {
@@ -3522,9 +3539,9 @@ onBeforeUnmount(() => {
             <h3>Installs</h3>
             <p class="quiet">
               Ask the models on another Rusty Business™ install on your private network, with a handshake of its own. On the
-              other install, open Couriers and pair; type its address and the code it shows here. Each question is signed,
-              and each answer is shown only once it proves it came from the install you paired. A picture never goes to
-              another install.
+              other install, open Couriers and pair; type its address and the code it shows here. Check the door says whether
+              this computer can reach it. Each question is signed, and each answer is shown only once it proves it came from
+              the install you paired. A picture never goes to another install.
             </p>
             <p v-if="!courier.on" class="gate-ask">
               <span>{{ installsLine(false, lanGate) }}</span>
@@ -3537,13 +3554,15 @@ onBeforeUnmount(() => {
             <p v-else class="small">{{ installsLine(true, true) }}</p>
             <h3 class="gap-above">Pair an install</h3>
             <form class="rig-fields" @submit.prevent="pairInstall">
-              <label>Address <input v-model="installDraft.address" type="text" placeholder="192.168.1.20" spellcheck="false" autocomplete="off" :disabled="installBusy" /></label>
+              <label>Address <input v-model="installDraft.address" type="text" placeholder="192.168.1.20" spellcheck="false" autocomplete="off" :disabled="installBusy" @input="installKnock = null" /></label>
               <label>Code <input v-model="installDraft.code" type="text" inputmode="numeric" maxlength="7" placeholder="123 456" autocomplete="off" :disabled="installBusy" /></label>
               <label>Name <input v-model="installDraft.name" type="text" maxlength="40" placeholder="Upstairs" :disabled="installBusy" /></label>
               <div class="settings-actions">
+                <button type="button" :disabled="installBusy || !installsReady || !canKnock(installDraft)" @click="knockInstall">Check the door</button>
                 <button class="primary" type="submit" :disabled="installBusy || !installsReady || !canPair(installDraft)">Pair</button>
               </div>
             </form>
+            <p v-if="installKnock" class="small" :role="installKnock.open ? 'status' : 'alert'">{{ installKnock.words }}</p>
             <h3 class="gap-above">Paired</h3>
             <p v-if="!installs.installs.length" class="quiet">None yet.</p>
             <ul v-else class="couriers">

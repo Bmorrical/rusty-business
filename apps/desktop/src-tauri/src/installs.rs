@@ -5,6 +5,11 @@
 //! "anything bubbled back ... goes to rb to rb back to me". Then, 2026-11-27:
 //! "The handshake".
 //!
+//! Brad, 2026-12-04, with the app open on two computers: "they both have lan
+//! gate open", and "can they talk?". A knock answers it before any pairing:
+//! one connection to the other's door, opened and closed with nothing sent,
+//! says whether that door is open, closed, or does not answer.
+//!
 //! This install pairs with another's courier door using the six-digit code
 //! the other window shows, as a courier app would, and says it is an
 //! install. The key the door gives is turned at once into the secret both
@@ -22,6 +27,7 @@
 //!   there, in its courier list.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -31,6 +37,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::net::TcpStream;
 use tokio::sync::watch;
 
 use crate::courier::{self, COURIER_PORT, Courier};
@@ -55,6 +62,8 @@ const MOST_BEFORE: usize = 200;
 const ANSWER_MOST: usize = 4 * 1024 * 1024;
 /// How long pairing, the handshake, and the list of models may take.
 const QUICK: Duration = Duration::from_secs(10);
+/// How long a knock waits for the other install's door.
+const KNOCK_TIME: Duration = Duration::from_secs(3);
 /// How long telling the other install to stop may take.
 const CANCEL_TIME: Duration = Duration::from_secs(2);
 
@@ -528,6 +537,54 @@ fn split_id(chat_id: &str) -> Option<(&str, &str)> {
     (!install.is_empty() && !model.is_empty()).then_some((install, model))
 }
 
+/// What a knock on another install's door found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Knocked {
+    /// True when the door took the connection.
+    pub open: bool,
+    /// What the knock found, in words for the page.
+    pub words: String,
+}
+
+/// Words for what one connection to a door came to. `None` is a knock the
+/// other computer never answered in time.
+fn knocked(address: SocketAddr, tried: Option<std::io::Result<()>>) -> Knocked {
+    let (open, words) = match tried {
+        Some(Ok(())) => (
+            true,
+            format!("{address} answered: its door is open. Pair with the code its window shows."),
+        ),
+        Some(Err(error)) if error.kind() == ErrorKind::ConnectionRefused => (
+            false,
+            format!(
+                "{address} is there, and its door is closed. On that computer, turn on the LAN gate and the courier breaker."
+            ),
+        ),
+        _ => (
+            false,
+            format!(
+                "{address} did not answer. Check the address, and check that the other computer's firewall lets this one in at port {}.",
+                address.port()
+            ),
+        ),
+    };
+    Knocked { open, words }
+}
+
+/// Knocks on another install's door: one connection, opened and closed,
+/// with nothing sent. It goes only to an address `checked_address` takes,
+/// so only to numbers on the private network.
+pub(crate) async fn knock(address: &str) -> Result<Knocked, String> {
+    let address: SocketAddr = checked_address(address)?
+        .parse()
+        .map_err(|_| "That address could not be read.".to_string())?;
+    let tried = tokio::time::timeout(KNOCK_TIME, TcpStream::connect(address))
+        .await
+        .ok()
+        .map(|door| door.map(drop));
+    Ok(knocked(address, tried))
+}
+
 /// Runs `asking` only while the LAN gate and the breaker are on, and stops
 /// it the moment either goes off.
 async fn guarded<T>(
@@ -751,6 +808,16 @@ pub async fn pair_install(
     };
     guarded(&lan, &breaker, pairing).await?;
     Ok(installs.view(ready(&lan, &breaker)))
+}
+
+/// Knocks on another install's door, to say whether pairing can reach it.
+#[tauri::command]
+pub async fn knock_install(
+    lan: tauri::State<'_, LanGate>,
+    courier: tauri::State<'_, Courier>,
+    address: String,
+) -> Result<Knocked, String> {
+    guarded(&lan, &courier.breaker(), knock(&address)).await
 }
 
 /// Forgets an install here. Its owner unpairs this one there.
@@ -1644,6 +1711,69 @@ mod tests {
             })
             .await;
             fs::remove_dir_all(&pair.place).ok();
+        });
+    }
+
+    // Brad, 2026-12-04: "they both have lan gate open", and "can they talk?".
+    #[test]
+    fn a_knock_says_whether_the_other_door_is_open_closed_or_silent() {
+        block_on(async {
+            let pair = both("knock").await;
+            let engine = Other::default();
+            let address: SocketAddr = pair.address.parse().unwrap();
+            with_door(&pair, &engine, async {
+                let found = knock(&pair.address).await.unwrap();
+                assert!(found.open);
+                assert_eq!(
+                    found.words,
+                    format!(
+                        "{address} answered: its door is open. Pair with the code its window shows."
+                    )
+                );
+                // The door takes a knock as nothing: pairing still works after it.
+                paired(&pair).await;
+                // A knock waits behind the breaker and the LAN gate, as pairing does.
+                pair.breaker.set(false).unwrap();
+                let held = guarded(&pair.lan, &pair.breaker.breaker(), knock(&pair.address)).await;
+                assert_eq!(held.unwrap_err(), BREAKER_OFF);
+                pair.breaker.set(true).unwrap();
+                pair.lan.gate().set(false).unwrap();
+                let held = guarded(&pair.lan, &pair.breaker.breaker(), knock(&pair.address)).await;
+                assert!(held.unwrap_err().starts_with("The LAN gate is off"));
+            })
+            .await;
+            // The other computer is there, with nothing listening at its door.
+            let Pair {
+                listener, place, ..
+            } = pair;
+            drop(listener);
+            let found = knock(&address.to_string()).await.unwrap();
+            assert!(!found.open);
+            assert_eq!(
+                found.words,
+                format!(
+                    "{address} is there, and its door is closed. On that computer, turn on the LAN gate and the courier breaker."
+                )
+            );
+            fs::remove_dir_all(&place).ok();
+        });
+        // No answer in time, or no way there: the address or a firewall.
+        let far: SocketAddr = "192.168.1.20:4710".parse().unwrap();
+        let silent = "192.168.1.20:4710 did not answer. Check the address, and check that the other computer's firewall lets this one in at port 4710.";
+        for tried in [
+            None,
+            Some(Err(std::io::Error::from(ErrorKind::TimedOut))),
+            Some(Err(std::io::Error::from(ErrorKind::HostUnreachable))),
+        ] {
+            let found = knocked(far, tried);
+            assert!(!found.open);
+            assert_eq!(found.words, silent);
+        }
+        // Only numbers on the private network are knocked on.
+        block_on(async {
+            for bad in ["8.8.8.8", "upstairs.local", "example.com:4710", ""] {
+                assert!(knock(bad).await.is_err(), "{bad}");
+            }
         });
     }
 
