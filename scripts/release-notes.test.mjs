@@ -8,9 +8,9 @@
 // RELEASES.md holds one note for each version, under "## <version>", newest
 // first. The app's own version must have one, so a pull request that raises
 // the version without a note is red, and the Release workflow, whose every
-// job waits on the gate, builds nothing. scripts/release.sh then puts that
-// note at the top of the version's page, and release.test.mjs checks that it
-// stops without one.
+// job that builds or publishes waits on the gate, builds nothing.
+// scripts/release.sh then puts that note at the top of the version's page,
+// and release.test.mjs checks that it stops without one.
 //
 // The checks read the files as text, so nothing has to be installed to run
 // them.
@@ -31,6 +31,7 @@ const RELEASES = 'https://github.com/Bmorrical/rusty-business/releases';
  * beginning if possible". Their notes stay.
  */
 const OUT = {
+  '0.8.9': '2026-12-05',
   '0.8.8': '2026-12-03',
   '0.8.7': '2026-12-02',
   '0.8.6': '2026-12-01',
@@ -199,11 +200,13 @@ test('the rules catch a page that breaks them', () => {
 
 // Brad, 2026-11-21: "and it should be enforced that the notes were published
 // before the build can go out". This file is one of the repository checks,
-// the gate runs them, and every job of the Release workflow waits on the
-// gate, so a version with no note is never built. The note is on `main`
-// before the run starts, and the release script puts the same note on the
-// version's page.
-test('a version with no note cannot be built: the gate runs this check, and every job of the Release workflow waits on the gate', () => {
+// the gate runs them, and every job of the Release workflow that builds or
+// publishes waits on the gate, so a version with no note is never built. The
+// note is on `main` before the run starts, and the release script puts the
+// same note on the version's page. The one job ahead of the gate builds
+// nothing: it asks whether the version is out, and it stops for a missing
+// note too (workflows.test.mjs and release.test.mjs hold it to that).
+test('a version with no note cannot be built: the gate runs this check, and every job of the Release workflow that builds or publishes waits on the gate', () => {
   assert.match(read('Makefile'), /^test-repo:.*\n\tnode --test scripts\/\*\.test\.mjs$/m, 'make test-repo no longer runs every check in scripts/');
   assert.match(read('.github/workflows/gate.yml'), /^ {6}- run: make test-repo$|^ {8}run: make test-repo$/m, 'the gate no longer runs make test-repo');
 
@@ -211,9 +214,12 @@ test('a version with no note cannot be built: the gate runs this check, and ever
   const gate = jobs.find(({ name }) => name === 'gate');
   assert.ok(gate, 'the Release workflow has no gate job');
   assert.match(gate.text, /^ {4}uses: \.\/\.github\/workflows\/gate\.yml$/m, "the Release workflow's gate job runs something else");
-  assert.ok(jobs.length > 1, 'the Release workflow has no job but the gate');
-  for (const { name, text } of jobs) {
-    if (name === 'gate') continue;
+  const at = jobs.indexOf(gate);
+  assert.deepEqual(jobs.slice(0, at).map(({ name }) => name), ['unreleased'], 'the jobs of the Release workflow ahead of the gate');
+  assert.match(jobs[0].text, /^ {8}run: scripts\/release\.sh check$/m, 'the job ahead of the gate runs something else');
+  assert.equal((jobs[0].text.match(/^\s*(?:- )?run:/gm) ?? []).length, 1, 'the job ahead of the gate runs more than its one question');
+  assert.ok(jobs.length > at + 1, 'the Release workflow has no job after the gate');
+  for (const { name, text } of jobs.slice(at + 1)) {
     assert.ok(needsOf(text).includes('gate'), `the ${name} job of the Release workflow does not wait on the gate`);
   }
 

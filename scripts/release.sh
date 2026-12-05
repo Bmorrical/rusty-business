@@ -23,10 +23,20 @@
 # GitHub anything, so a version never goes out ahead of its note. The steps
 # to install follow, under "Install".
 #
+# The workflow's first job asks one thing, before the gate and the builds:
+#
+#   scripts/release.sh check
+#
+# That stops when the app's three version numbers differ, when the version
+# has no note, or when the version's tag is already on GitHub, so a run for a
+# version that is out stops in its first seconds and builds nothing. It
+# makes nothing, and needs no more than read access.
+#
 # It reads GITHUB_REPOSITORY and GITHUB_SHA, which GitHub sets, GH_TOKEN,
 # which the workflow passes on, and MAC_SIGNED, true or false, from the sign
-# job, which picks the notes' steps to open the Mac app. Nothing here removes,
-# edits, or replaces a release or a tag.
+# job, which picks the notes' steps to open the Mac app. `check` needs no
+# word from the sign job, which runs after it. Nothing here removes, edits,
+# or replaces a release or a tag.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -42,7 +52,7 @@ DOWNLOADS=("${DMG}" "${APP_TGZ}" "${EXE}" "${DEB}" "${RPM}" "${TGZ}")
 MANIFEST=latest.json
 # Where each version's note is written, under "## <version>".
 NOTES_FILE=RELEASES.md
-USAGE="use: scripts/release.sh publish <folder>"
+USAGE="use: scripts/release.sh check, or scripts/release.sh publish <folder>"
 
 fail() {
     echo "release: $*" >&2
@@ -55,10 +65,8 @@ repository="${GITHUB_REPOSITORY:-}"
 commit="${GITHUB_SHA:-}"
 [[ "${commit}" =~ ^[0-9a-f]{40}$ ]] ||
     fail "GITHUB_SHA is not a whole commit: ${commit}"
-[ -n "${GH_TOKEN:-}" ] || fail "GH_TOKEN is not set, so no release can be made"
+[ -n "${GH_TOKEN:-}" ] || fail "GH_TOKEN is not set, so GitHub cannot be asked anything"
 mac_signed="${MAC_SIGNED:-}"
-[[ "${mac_signed}" =~ ^(true|false)$ ]] ||
-    fail "MAC_SIGNED is true or false, from the sign job, and is: ${mac_signed}"
 
 # The app's version, from the three files that say it. They must agree.
 version_of_app() {
@@ -141,14 +149,49 @@ changes_for() {
     ' "${NOTES_FILE}"
 }
 
-publish() {
-    local dir="$1" version tag changes notes listed expected name sum found i
-    local -a sums=() files=()
-    version="$(version_of_app)"
-    tag="v${version}"
-    changes="$(changes_for "${version}")"
+# The version's own note, or a stop when it has none.
+note_for() {
+    local version="$1" changes
+    # Said outright: inside "$( )", bash does not stop at a failed line.
+    changes="$(changes_for "${version}")" || exit 1
     [ -n "${changes//[[:space:]]/}" ] ||
         fail "${NOTES_FILE} has no note for ${version}: write one under \"## ${version}\" before this version is built"
+    printf '%s' "${changes}"
+}
+
+# Stops when the version's tag is already on GitHub, and says so on the
+# run's page. GitHub answers with every tag whose name starts with this one,
+# so only an exact match counts.
+stop_if_out() {
+    local tag="$1" found
+    found="$(gh api "repos/${repository}/git/matching-refs/tags/${tag}" \
+        --jq ".[] | select(.ref == \"refs/tags/${tag}\") | .ref")" ||
+        fail "could not ask GitHub whether ${tag} is already there"
+    [ -n "${found}" ] || return 0
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+        printf '### Nothing was released\n\n%s is already out, and a release that is out is never changed. Raise the version to publish again.\n' "${tag}" >>"${GITHUB_STEP_SUMMARY}"
+    fi
+    fail "${tag} is already on GitHub, and a release that is out is never changed: raise the version to publish again"
+}
+
+# What the workflow's first job asks, before the gate and the builds.
+check() {
+    local version tag
+    version="$(version_of_app)"
+    tag="v${version}"
+    note_for "${version}" >/dev/null
+    stop_if_out "${tag}"
+    echo "${tag} is not out, so the run goes on."
+}
+
+publish() {
+    local dir="$1" version tag changes notes listed expected name sum i
+    local -a sums=() files=()
+    [[ "${mac_signed}" =~ ^(true|false)$ ]] ||
+        fail "MAC_SIGNED is true or false, from the sign job, and is: ${mac_signed}"
+    version="$(version_of_app)"
+    tag="v${version}"
+    changes="$(note_for "${version}")"
     notes="${changes}"$'\n\n'"## Install"$'\n\n'"$(notes_for "${version}")"
 
     [ -d "${dir}" ] || fail "${dir} is not a folder"
@@ -172,13 +215,8 @@ publish() {
         sums+=("${sum}")
     done
 
-    # GitHub answers with every tag whose name starts with this one, so only
-    # an exact match counts.
-    found="$(gh api "repos/${repository}/git/matching-refs/tags/${tag}" \
-        --jq ".[] | select(.ref == \"refs/tags/${tag}\") | .ref")" ||
-        fail "could not ask GitHub whether ${tag} is already there"
-    [ -z "${found}" ] ||
-        fail "${tag} is already on GitHub, and a release that is out is never changed: raise the version to publish again"
+    # Asked again here, last, in case the tag arrived while this run built.
+    stop_if_out "${tag}"
 
     gh release create "${tag}" \
         --repo "${repository}" \
@@ -199,6 +237,10 @@ publish() {
 }
 
 case "${1:-}" in
+    check)
+        [ "$#" -eq 1 ] || fail "${USAGE}"
+        check
+        ;;
     publish)
         [ "$#" -eq 2 ] || fail "${USAGE}"
         publish "$2"

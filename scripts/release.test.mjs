@@ -20,6 +20,13 @@
 // enforced that the notes were published before the build can go out". The
 // release's notes open with the version's own note from RELEASES.md, and
 // with no note there the script stops before it asks GitHub anything.
+//
+// Brad, 2026-12-05, of a second Release run for 0.8.9, started after the first
+// had published it: "release is red", and "let's take a fresh look". That
+// run built all three apps again before the script, at the last step, found
+// the version out. `check` asks the same thing with no folder
+// and no word from the sign job, so the workflow's first job can ask it
+// before anything is built.
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -168,6 +175,7 @@ function run(prepare, { env = {}, script = SCRIPT } = {}) {
   }
 }
 
+const USAGE = /^release: use: scripts\/release\.sh check, or scripts\/release\.sh publish <folder>$/m;
 const FILTER = (tag) => `.[] | select(.ref == "refs/tags/${tag}") | .ref`;
 const ASK = (tag) => ['api', `repos/${REPOSITORY}/git/matching-refs/tags/${tag}`, '--jq', FILTER(tag)];
 
@@ -290,11 +298,61 @@ test('the notes give the steps to open the Mac app as it went out, signed or not
   assert.equal(signed.replace(asked, ''), unsigned.replace(/^2\. Open the app\. It is not signed yet, so macOS.*$/m, ''), 'the notes differ in more than the Mac step');
 });
 
+// What the run's page says when the version is out, so the reason is there
+// without opening the log.
+const OUT_ALREADY = `### Nothing was released\n\n${TAG} is already out, and a release that is out is never changed. Raise the version to publish again.\n`;
+
 test('a version already tagged stops the run before anything is made', () => {
   const result = run((folder) => ['publish', distIn(folder)], { env: { STUB_TAGS: `refs/tags/${TAG}\n` } });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /already on GitHub, and a release that is out is never changed/);
   assert.deepEqual(result.calls, [ASK(TAG)]);
+  assert.equal(result.summary, OUT_ALREADY, "the run's page does not say why nothing was released");
+});
+
+test('check asks once whether the tag is there, with no folder and no word from the sign job, and makes nothing', () => {
+  for (const signed of ['', 'false', 'true', 'unknown']) {
+    const result = run(() => ['check'], { env: { MAC_SIGNED: signed } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [ASK(TAG)]);
+    assert.deepEqual(result.tokens, [TOKEN]);
+    assert.equal(result.stdout, `${TAG} is not out, so the run goes on.\n`);
+    assert.equal(result.summary, '', 'a check that passed wrote a summary');
+  }
+});
+
+test('check stops for a version that is out, and says so on the run\'s page', () => {
+  const result = run(() => ['check'], { env: { STUB_TAGS: `refs/tags/${TAG}\n` } });
+  assert.notEqual(result.status, 0);
+  assert.equal(result.stderr, `release: ${TAG} is already on GitHub, and a release that is out is never changed: raise the version to publish again\n`);
+  assert.deepEqual(result.calls, [ASK(TAG)]);
+  assert.doesNotMatch(result.stdout, /the run goes on/);
+  assert.equal(result.summary, OUT_ALREADY);
+
+  // With nowhere to write a summary, it stops the same way.
+  const bare = run(() => ['check'], { env: { STUB_TAGS: `refs/tags/${TAG}\n`, GITHUB_STEP_SUMMARY: '' } });
+  assert.notEqual(bare.status, 0);
+  assert.match(bare.stderr, /already on GitHub/);
+});
+
+test('check stops when GitHub cannot be asked, and when the commit, the repository, or the token is bad', () => {
+  const asked = run(() => ['check'], { env: { STUB_FAIL: 'api*' } });
+  assert.notEqual(asked.status, 0);
+  assert.match(asked.stderr, /could not ask GitHub whether/);
+  assert.deepEqual(asked.calls, [ASK(TAG)]);
+  assert.doesNotMatch(asked.stdout, /the run goes on/);
+  assert.equal(asked.summary, '', 'a check that could not ask wrote a summary');
+
+  for (const [name, env] of Object.entries({
+    'a short commit': { GITHUB_SHA: COMMIT.slice(0, 12) },
+    'a repository with a command in it': { GITHUB_REPOSITORY: 'Bmorrical/rusty;true' },
+    'no token': { GH_TOKEN: '' },
+  })) {
+    const result = run(() => ['check'], { env });
+    assert.notEqual(result.status, 0, `${name}: the check went on`);
+    assert.match(result.stderr, /^release: /m, `${name}: the check did not say why it stopped`);
+    assert.deepEqual(result.calls, [], `${name}: gh was asked something`);
+  }
 });
 
 test('only the exact tag counts as already there', (t) => {
@@ -421,11 +479,11 @@ test('a folder that does not hold exactly the six downloads, their matching chec
 });
 
 test('bad arguments, or a bad commit, repository, token, or word from the sign job, reach no gh call', () => {
-  const argCases = [[], ['publish'], ['publish', 'dist', 'more'], ['delete', 'dist'], ['upload', 'dist'], ['edit', 'dist']];
+  const argCases = [[], ['publish'], ['publish', 'dist', 'more'], ['delete', 'dist'], ['upload', 'dist'], ['edit', 'dist'], ['check', 'dist'], ['check', 'check'], ['checks']];
   for (const args of argCases) {
     const result = run((folder) => args.map((arg) => (arg === 'dist' ? distIn(folder) : arg)));
     assert.notEqual(result.status, 0, `${JSON.stringify(args)}: the run went on`);
-    assert.match(result.stderr, /use: scripts\/release\.sh publish <folder>/);
+    assert.match(result.stderr, USAGE);
     assert.deepEqual(result.calls, [], `${JSON.stringify(args)}: gh was asked something`);
   }
 
@@ -471,7 +529,7 @@ test("the app's three version numbers must agree, and the release is named for t
   }
 
   /** Runs a copy of the script in a copy of the tree, with the versions given. */
-  function withVersions(versions, { cargoAfter = '' } = {}) {
+  function withVersions(versions, { cargoAfter = '', check = false } = {}) {
     const tree = mkdtempSync(path.join(tmpdir(), 'release-tree-'));
     try {
       mkdirSync(path.join(tree, 'scripts'));
@@ -484,7 +542,7 @@ test("the app's three version numbers must agree, and the release is named for t
       // Every version these runs can reach has a note, so each one stops, or
       // goes on, for its versions alone.
       writeFileSync(path.join(tree, NOTES), `# Release notes\n\n## ${NEXT}\n\n- A made-up note.\n\n## ${VERSION}\n\n- A made-up note.\n`);
-      return run((folder) => ['publish', distIn(folder)], { script: path.join(tree, 'scripts/release.sh') });
+      return run((folder) => (check ? ['check'] : ['publish', distIn(folder)]), { script: path.join(tree, 'scripts/release.sh') });
     } finally {
       rmSync(tree, { recursive: true, force: true });
     }
@@ -496,10 +554,13 @@ test("the app's three version numbers must agree, and the release is named for t
     { cargo: NEXT },
     { package: NEXT, tauri: NEXT },
   ]) {
-    const result = withVersions(versions);
-    assert.notEqual(result.status, 0, `${JSON.stringify(versions)}: the run went on`);
-    assert.match(result.stderr, /the app's versions differ: package\.json \S+, tauri\.conf\.json \S+, Cargo\.toml \S+/);
-    assert.deepEqual(result.calls, []);
+    // The workflow's first job stops for them too, before anything is built.
+    for (const check of [false, true]) {
+      const result = withVersions(versions, { check });
+      assert.notEqual(result.status, 0, `${JSON.stringify(versions)}: the run went on`);
+      assert.match(result.stderr, /the app's versions differ: package\.json \S+, tauri\.conf\.json \S+, Cargo\.toml \S+/);
+      assert.deepEqual(result.calls, []);
+    }
   }
 
   for (const version of ['0.2', '0.2.0-beta', 'v0.2.0', '']) {
@@ -514,6 +575,9 @@ test("the app's three version numbers must agree, and the release is named for t
   assert.equal(raised.status, 0, raised.stderr);
   assert.deepEqual(raised.calls[0], ASK(`v${NEXT}`));
   assert.deepEqual(raised.calls[1].slice(0, 9), createOf(`v${NEXT}`, NEXT, '', '').slice(0, 9));
+  const asked = withVersions({ package: NEXT, tauri: NEXT, cargo: NEXT }, { check: true });
+  assert.equal(asked.status, 0, asked.stderr);
+  assert.deepEqual(asked.calls, [ASK(`v${NEXT}`)], 'check asks about another version than the app\'s');
 
   // Only the version under [package] is the app's.
   const other = withVersions({}, { cargoAfter: '\n[workspace.package]\nversion = "9.9.9"\n' });
@@ -535,7 +599,7 @@ function noteIn(page, version) {
  * Runs a copy of the script in a copy of the tree, with the app's own
  * versions and the notes page given, or none when it is null.
  */
-function withNotes(page) {
+function withNotes(page, { check = false } = {}) {
   const tree = mkdtempSync(path.join(tmpdir(), 'release-notes-'));
   try {
     mkdirSync(path.join(tree, 'scripts'));
@@ -545,7 +609,7 @@ function withNotes(page) {
       copyFileSync(path.join(REPO, file), path.join(tree, file));
     }
     if (page !== null) writeFileSync(path.join(tree, NOTES), page);
-    return run((folder) => ['publish', distIn(folder)], { script: path.join(tree, 'scripts/release.sh') });
+    return run((folder) => (check ? ['check'] : ['publish', distIn(folder)]), { script: path.join(tree, 'scripts/release.sh') });
   } finally {
     rmSync(tree, { recursive: true, force: true });
   }
@@ -569,12 +633,16 @@ test('a version with no note in RELEASES.md is not released: the script stops be
     ['words after the version', `# Release notes\n\n## ${VERSION} (soon)\n\n- A note.\n\n${older}`],
     ['the version in a sentence', `# Release notes\n\nNext is ${VERSION}.\n\n${older}`],
   ]) {
-    const result = withNotes(page);
-    assert.notEqual(result.status, 0, `${name}: the run went on`);
-    assert.match(result.stderr, page === null ? /^release: RELEASES\.md is missing, so / : /^release: RELEASES\.md has no note for /m, `${name}: the run did not say why it stopped`);
-    assert.ok(result.stderr.includes(`"## ${VERSION}"`), `${name}: the run did not say where the note goes`);
-    assert.deepEqual(result.calls, [], `${name}: gh was asked something`);
-    assert.equal(result.summary, '', `${name}: a summary was written`);
+    // The workflow's first job stops for it too, before anything is built.
+    for (const check of [false, true]) {
+      const result = withNotes(page, { check });
+      assert.notEqual(result.status, 0, `${name}: the run went on`);
+      assert.match(result.stderr, page === null ? /^release: RELEASES\.md is missing, so / : /^release: RELEASES\.md has no note for /m, `${name}: the run did not say why it stopped`);
+      assert.equal(result.stderr.trim().split('\n').length, 1, `${name}: the run gave more than one reason: ${result.stderr}`);
+      assert.ok(result.stderr.includes(`"## ${VERSION}"`), `${name}: the run did not say where the note goes`);
+      assert.deepEqual(result.calls, [], `${name}: gh was asked something`);
+      assert.equal(result.summary, '', `${name}: a summary was written`);
+    }
   }
 });
 
