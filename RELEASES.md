@@ -14,7 +14,15 @@ alone. A release that is out is never changed, so their notes are here.
 
 No version went out as 0.1.0, 0.4.0, or 0.8.2.
 
+## 0.8.10
+
+**Fixed**
+
+- **A second release run stops at once.** The Release run now asks first whether its version is already out, and stops there, in its first seconds. Before, a second run for a version that was out passed every test and built all three apps again before its last step said so. Nothing was published twice either way: a release that is out is never changed.
+
 ## 0.8.9
+
+Released 2026-12-05.
 
 **New**
 

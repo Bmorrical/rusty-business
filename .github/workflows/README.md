@@ -6,7 +6,7 @@ What GitHub runs for this repository.
 | ------------- | ------------------------------------------------------------------- | -------------------------------------------------------- |
 | `gate.yml`    | On every pull request, once on each push to `main`, on request, and when Deploy or Release calls it | Runs every test this repository has             |
 | `deploy.yml`  | Only on request, only from `main`                                   | Runs the gate, then puts the API and worker images on GitHub's container registry |
-| `release.yml` | Only on request, only from `main`                                   | Runs the gate, then builds the Mac app on a Mac, the Windows installer on Windows, and the Linux packages on Linux, and puts them all on a GitHub release, where the README's download links find them |
+| `release.yml` | Only on request, only from `main`                                   | Asks whether this version is already out, runs the gate, then builds the Mac app on a Mac, the Windows installer on Windows, and the Linux packages on Linux, and puts them all on a GitHub release, where the README's download links find them |
 
 ## The rule
 
@@ -84,6 +84,7 @@ copy installs over and holds its signature.
 
 | Job       | Machine                  | What it does                                                   |
 | --------- | ------------------------ | -------------------------------------------------------------- |
+| `unreleased` | Linux                 | Runs `scripts/release.sh check`, which asks GitHub whether this version's tag is there, and stops the run when it is, in its first seconds. It stops too when the app's three version numbers differ or the version has no note. It builds nothing, can only read, and is the one job ahead of the gate |
 | `gate`    | as above                 | The whole gate. Nothing below starts until it is green         |
 | `mac`     | macOS, Apple silicon     | Runs `make dmg`, the command a person runs, and keeps the `.dmg`, the `.app.tar.gz`, and their checksums for the sign job. It is handed no secret |
 | `sign`    | macOS, Apple silicon, a Mac of its own | Runs `scripts/mac-sign.sh` on the `.dmg` from `mac`. With the switch off, it leaves the `.dmg` as it is. With it on, it signs and notarizes the app and the `.dmg`, and packs the `.app.tar.gz` again around the signed app. Either way it keeps them for the next jobs and says which it did |
@@ -98,9 +99,15 @@ with no note there fails the gate, so nothing is built, and the release
 script stops again before it asks GitHub anything.
 
 A release that is out is never changed. When the version's tag is already
-on GitHub, the run stops, so publishing again means raising the version in
-`apps/desktop/package.json`, `apps/desktop/src-tauri/tauri.conf.json`, and
+on GitHub, the run stops at its first job, before the gate and the builds,
+and its page says that nothing was released. Publishing again means raising
+the version in `apps/desktop/package.json`,
+`apps/desktop/src-tauri/tauri.conf.json`, and
 `apps/desktop/src-tauri/Cargo.toml`.
+
+Runs take turns. A second run started while the first is still going waits
+for it, then stops the same way. The `publish` job asks once more, last,
+before it makes the release.
 
 To run it: the Actions tab, then Release, then Run workflow, on `main`.
 
@@ -180,8 +187,9 @@ The gate then judges what actually landed on `main`.
 - No `${{ }}` expression is written into a command. A value reaches a
   command through `env:`, so it is never read as shell.
 - The registry token reaches Docker only on its standard input, never on a
-  command line. In Release, the token reaches `gh` only through the release
-  step's own `env:`.
+  command line. In Release, the token reaches `gh` only through two steps'
+  own `env:`: the first job's check, where it can only read, and the release
+  step.
 - The Mac signing secrets, the switch, and the Tauri key live in the
   `release` environment, and only the `sign` and `updater` jobs name it.
   Each runs on a computer of its own and runs no package the build fetched.
@@ -191,7 +199,8 @@ The gate then judges what actually landed on `main`.
 `scripts/workflows.test.mjs` checks these rules, that the gate checks the
 app's Rust on Windows with the commands `make test-desktop` runs, that
 every text file checks out with plain line endings, that every job in
-`deploy.yml` and `release.yml` waits for the gate, that Deploy builds each
+`deploy.yml` and `release.yml` waits for the gate, but Release's first,
+which only asks whether the version is out, that Deploy builds each
 kind of image on its own kind of computer before it joins them, and that
 Release builds the Mac app on a Mac with `make dmg`, the Windows
 installer on Windows with `scripts/windows-app.sh`, and the Linux packages

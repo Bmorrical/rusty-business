@@ -1,6 +1,7 @@
-# Release. It runs only on request, only from main, and its first job is the
-# gate. Every other job needs the gate, so a red gate stops the run before
-# anything goes out.
+# Release. It runs only on request, only from main. Its first job asks GitHub
+# one thing, whether this version is already out, and can only read. Its
+# second is the gate, and every job after that needs the gate, so a red gate
+# stops the run before anything is built or goes out.
 #
 # What goes out, on a GitHub release named for the app's version: the Mac
 # app, as a .dmg with the model engine inside, the Windows installer, as an
@@ -9,7 +10,9 @@
 # computer, and a Linux computer each build theirs with the same command a
 # person runs, and the last job, the only one that may write, publishes
 # them. A release that is out is never changed: for a version already
-# tagged, the run stops.
+# tagged, the run stops at its first job, in its first seconds, before the
+# gate and the builds. Runs take turns, so a second run started while the
+# first is still going waits for it, then stops the same way.
 #
 # Install and restart reads two more: the Mac app as a .app.tar.gz, which
 # the mac job packs beside the .dmg, and latest.json, which names each file a
@@ -38,8 +41,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The one job ahead of the gate. It builds nothing and can only read: the
+  # token it hands gh is the workflow's own, with read access alone. The
+  # publish job asks the same thing again, last, before it makes the release.
+  unreleased:
+    name: Check that this version is not out
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Ask GitHub whether this version's tag is there
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/release.sh check
+
   gate:
     name: Gate
+    needs: unreleased
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/gate.yml
 

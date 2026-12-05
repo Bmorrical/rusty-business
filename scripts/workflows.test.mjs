@@ -105,10 +105,12 @@ const WRITERS = new Map([
   ['release.yml', { jobs: ['publish'], permissions: ['contents: write'] }],
 ]);
 
-// GitHub's own token, and each workflow has one line that may hand it on: to
-// Docker's sign-in in Deploy, and to gh in Release. Release also hands the
-// five Mac signing secrets to its sign job, and the Tauri key and its
-// password to its updater job, each by its own name, and to no other job.
+// GitHub's own token, and the lines that may hand it on: one in Deploy, to
+// Docker's sign-in, and two in Release, to gh. Release's first job, which
+// can only read, asks whether the version is out, and its last job makes the
+// release. Release also hands the five Mac signing secrets to its sign job,
+// and the Tauri key and its password to its updater job, each by its own
+// name, and to no other job.
 const MAC_SECRETS = ['MAC_CERTIFICATE', 'MAC_CERTIFICATE_PASSWORD', 'MAC_NOTARY_KEY', 'MAC_NOTARY_KEY_ID', 'MAC_NOTARY_ISSUER'];
 const TAURI_SECRETS = ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD'];
 const TOKEN_LINES = new Map([
@@ -140,6 +142,18 @@ const UPDATER_STEP = [
   '        env:',
   ...TAURI_SECRETS.map((name) => `          ${name}: \${{ secrets.${name} }}`),
   '        run: node scripts/updater.mjs sign dist',
+  '',
+].join('\n');
+
+// Release's one job ahead of the gate, and its one step, word for word: the
+// workflow's own token, which can only read, in the step's own env, and the
+// release script's one question.
+const BEFORE_THE_GATE = 'unreleased';
+const CHECK_STEP = [
+  "      - name: Ask GitHub whether this version's tag is there",
+  '        env:',
+  '          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}',
+  '        run: scripts/release.sh check',
   '',
 ].join('\n');
 
@@ -253,8 +267,8 @@ test('the token reaches Docker only on its standard input, and gh only from its 
   const release = withoutComments(workflow('release.yml'));
   assert.equal(
     (release.match(/secrets\./g) ?? []).length,
-    1 + MAC_SECRETS.length + TAURI_SECRETS.length,
-    'release.yml: a secret is handed on more than once',
+    2 + MAC_SECRETS.length + TAURI_SECRETS.length,
+    'release.yml: a secret is handed on more than once, or the token more than twice',
   );
   const publish = jobsOf(workflow('release.yml')).find((each) => each.id === 'publish');
   assert.match(
@@ -262,6 +276,11 @@ test('the token reaches Docker only on its standard input, and gh only from its 
     /^ {6}- name: .*\n {8}env:\n {10}GH_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}\n {10}MAC_SIGNED: \$\{\{ needs\.sign\.outputs\.signed \}\}\n {8}run: scripts\/release\.sh publish dist\n/m,
     "release.yml: the token goes anywhere but the release step's own env",
   );
+  const first = jobsOf(workflow('release.yml')).find((each) => each.id === BEFORE_THE_GATE);
+  assert.ok(first?.body.includes(CHECK_STEP), "release.yml: the token goes anywhere but the first job's one step, in its own env");
+  for (const job of jobsOf(workflow('release.yml')).filter((each) => ![BEFORE_THE_GATE, 'publish'].includes(each.id))) {
+    assert.doesNotMatch(job.body, /GH_TOKEN|GITHUB_TOKEN/, `release.yml: the ${job.id} job is handed the token`);
+  }
   const sign = jobsOf(workflow('release.yml')).find((each) => each.id === 'sign');
   assert.ok(sign?.body.includes(SIGN_STEP), "release.yml: the signing secrets go anywhere but the sign step's own env");
   const updater = jobsOf(workflow('release.yml')).find((each) => each.id === 'updater');
@@ -352,7 +371,7 @@ test('the gate is green only when every other job is green', () => {
   assert.match(gate.body, /needs\.\*\.result/);
 });
 
-test('a deploy or a release starts only on request, from main, and every job waits for the gate', () => {
+test("a deploy or a release starts only on request, from main, and every job waits for the gate, but Release's first, which only asks whether the version is out", () => {
   for (const name of ['deploy.yml', 'release.yml']) {
     const text = workflow(name);
     assert.deepEqual(triggersOf(text), ['workflow_dispatch'], `${name}: what starts it`);
@@ -363,7 +382,18 @@ test('a deploy or a release starts only on request, from main, and every job wai
     assert.match(gate.body, /^ {4}uses: \.\/\.github\/workflows\/gate\.yml$/m, `${name}: the gate job`);
     assert.match(gate.body, /^ {4}if: github\.ref == 'refs\/heads\/main'$/m, `${name}: the gate runs on other branches`);
 
-    const others = jobs.filter((job) => job.id !== 'gate');
+    // Only Release has a job ahead of the gate, and only the one. The test
+    // below holds it to its one question.
+    const ahead = name === 'release.yml' ? [BEFORE_THE_GATE] : [];
+    assert.deepEqual(
+      jobs.slice(0, jobs.indexOf(gate)).map((job) => job.id),
+      ahead,
+      `${name}: the jobs ahead of the gate`,
+    );
+    if (ahead.length) assert.match(gate.body, new RegExp(`^ {4}needs: ${BEFORE_THE_GATE}$`, 'm'), `${name}: the gate does not wait for the check`);
+    else assert.doesNotMatch(gate.body, /^ {4}needs:/m, `${name}: the gate waits for something`);
+
+    const others = jobs.slice(jobs.indexOf(gate) + 1);
     assert.ok(others.length > 0, `${name} has no job but the gate`);
     for (const job of others) {
       assert.match(
@@ -374,6 +404,43 @@ test('a deploy or a release starts only on request, from main, and every job wai
       assert.doesNotMatch(job.body, /^ {4}if: /m, `${name}: the ${job.id} job may run past a red gate`);
     }
   }
+});
+
+// Brad, 2026-12-05, of a second Release run for 0.8.9, started after the first
+// had published it: "release is red", "seems like they need queue one after
+// the other", and "let's take a fresh look". The second run passed the gate
+// and built all three apps again before its last step found the version
+// out. The question is asked first now, and runs take turns.
+test('Release asks first whether the version is out, in a job that builds nothing and can only read, and runs take turns', () => {
+  const text = workflow('release.yml');
+  // One run at a time, and a second one waits: it is never cancelled.
+  assert.match(withoutComments(text), /^concurrency:\n {2}group: release\n {2}cancel-in-progress: false\n/m);
+
+  const jobs = jobsOf(text);
+  const [first, gate] = jobs;
+  assert.equal(first.id, BEFORE_THE_GATE, 'the first job of Release is not the check');
+  assert.equal(gate.id, 'gate', 'the second job of Release is not the gate');
+  assert.match(gate.body, new RegExp(`^ {4}needs: ${BEFORE_THE_GATE}$`, 'm'), 'the gate starts before the check is done');
+
+  assert.match(first.body, /^ {4}if: github\.ref == 'refs\/heads\/main'$/m, 'the check runs on other branches');
+  assert.doesNotMatch(first.body, /^ {4}needs:/m, 'the check waits for something, so it is not first');
+  assert.match(first.body, /^ {4}runs-on: ubuntu-24\.04$/m);
+  assert.equal(jobPermissions(first.body), null, 'the check sets permissions of its own');
+  assert.doesNotMatch(first.body, /environment:|vars\.|MAC_|TAURI_/, 'the check is handed the release environment, the switch, or a signing secret');
+  assert.deepEqual(
+    [...first.body.matchAll(/^\s*(?:- )?uses:\s*(\S+)/gm)].map((match) => match[1].split('@')[0]),
+    ['actions/checkout'],
+    'the check uses anything but the checkout',
+  );
+  assert.doesNotMatch(first.body, /upload-artifact|download-artifact/, 'the check keeps or takes a file');
+  assert.deepEqual(runsOf(first.body), ['scripts/release.sh check'], "the check runs anything but the release script's one question");
+  assert.ok(first.body.includes(CHECK_STEP), 'the check step is not word for word');
+
+  // The same question is asked again by the last job, before it makes the
+  // release: the script's publish does it (release.test.mjs).
+  const script = readFileSync(new URL('release.sh', import.meta.url), 'utf8');
+  assert.match(script, /^check\(\) \{\n(?: {4}.*\n)*? {4}stop_if_out "\$\{tag\}"\n/m, 'release.sh check does not ask whether the tag is there');
+  assert.match(script, /^publish\(\) \{\n(?:(?: {4}.*)?\n)*? {4}stop_if_out "\$\{tag\}"\n/m, 'release.sh publish no longer asks whether the tag is there');
 });
 
 // Brad, 2026-11-16: "I should be able to just pull the .dmg or .exe from
@@ -392,9 +459,9 @@ test('Release builds the Mac app on a Mac, the Windows installer on Windows, and
   const jobs = jobsOf(text);
   assert.deepEqual(
     jobs.map((job) => job.id),
-    ['gate', 'mac', 'sign', 'windows', 'linux', 'updater', 'publish'],
+    [BEFORE_THE_GATE, 'gate', 'mac', 'sign', 'windows', 'linux', 'updater', 'publish'],
   );
-  const [, mac, , windows, linux, , publish] = jobs;
+  const [, , mac, , windows, linux, , publish] = jobs;
   assert.ok(DMG, 'scripts/mac-app.sh names no .dmg');
   assert.ok(APP_TGZ, 'scripts/mac-app.sh names no .app.tar.gz');
   assert.ok(EXE, 'scripts/windows-app.sh names no .exe');
@@ -640,8 +707,9 @@ export function target(makefile, name) {
 // out at the start of the "release" workflow.  Manual trigger is perfect, and
 // doesn't go out until green, this is backend + e2e + anything else."
 //
-// Release starts only on request, and its first job is the gate (the test
-// above). These fail when the gate stops running any test there is: a test
+// Release starts only on request, and the gate comes ahead of every job that
+// builds or publishes (the tests above). These fail when the gate stops
+// running any test there is: a test
 // file nothing runs, a crate nothing formats, lints, or tests, or a part of
 // the stack nothing checks end to end. The desktop app's tests marked
 // `#[ignore]` need a model engine on this computer or the internet, and are
