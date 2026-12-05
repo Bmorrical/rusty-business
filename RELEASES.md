@@ -14,7 +14,15 @@ alone. A release that is out is never changed, so their notes are here.
 
 No version went out as 0.1.0, 0.4.0, or 0.8.2.
 
+## 0.8.9
+
+**New**
+
+- **Check the door.** In Settings, Installs, type another computer's address and select Check the door. The app says whether that computer's door is open, is closed, or does not answer, and what to check, before you pair. The check opens one connection and sends nothing.
+
 ## 0.8.8
+
+Released 2026-12-03.
 
 **New**
 

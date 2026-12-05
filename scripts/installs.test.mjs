@@ -18,6 +18,12 @@
 // or unpair, when the door could ask a third install, or when SECURITY.md and
 // the desktop README stop saying what the handshake does.
 //
+// Then Brad, 2026-12-04, with the app open on two computers: "they both have
+// lan gate open", and "can they talk?". Check the door answers it. These fail
+// too when the knock sends anything, goes to an address not checked, or goes
+// with the Courier breaker or the LAN gate off, or when the pane loses the
+// button or the docs stop saying what the check does.
+//
 // The checks read the files as text, so nothing has to be installed to run
 // them.
 
@@ -57,6 +63,7 @@ const TESTS = new Map([
     'stop_reaches_the_other_install_and_keeps_what_came',
     'nothing_goes_with_the_breaker_or_the_lan_gate_off_or_with_a_picture',
     'an_address_is_numbers_on_the_private_network',
+    'a_knock_says_whether_the_other_door_is_open_closed_or_silent',
   ]],
   [COURIER, [
     'an_install_signs_each_request_and_each_answer_carries_its_proof',
@@ -64,7 +71,7 @@ const TESTS = new Map([
   ]],
 ]);
 
-const COMMANDS = ['installs_status', 'pair_install', 'unpair_install', 'install_models'];
+const COMMANDS = ['installs_status', 'pair_install', 'knock_install', 'unpair_install', 'install_models'];
 
 function read(file) {
   return readFileSync(path.join(REPO, file), 'utf8');
@@ -157,6 +164,32 @@ test("the page offers an install's models only with the breaker and the LAN gate
   assert.ok(app.includes('@click="unpairInstall(one.id)">Unpair</button>'), 'the Installs pane has lost the way to unpair');
   assert.ok(app.includes('invoke("pair_install", {'), 'the page no longer pairs through Rust');
   assert.doesNotMatch(app, /installs?\.(?:secret|key)\b|one\.secret/, "an install's secret is read on the page");
+});
+
+test('Check the door knocks with nothing sent, only behind the breaker and the LAN gate', () => {
+  const knocking = '"they both have lan gate open", and "can they talk?"';
+  const installs = read(INSTALLS);
+  assert.ok(flat(installs).includes(knocking), `${INSTALLS} no longer quotes the ask for the knock`);
+  assert.ok(flat(read(HELPERS)).includes(knocking), `${HELPERS} no longer quotes the ask for the knock`);
+  const knock = body(installs, 'pub(crate) async fn knock(');
+  assert.ok(knock.includes('checked_address(address)?'), 'a knock goes to an address that was not checked');
+  assert.ok(knock.includes('tokio::time::timeout(KNOCK_TIME, TcpStream::connect(address))'), 'a knock no longer gives up in its time');
+  assert.doesNotMatch(knock, /\.write|\.send\(|\.post\(|\.get\(|\.read|engine::client/, 'a knock sends or reads something');
+  assert.ok(body(installs, 'pub async fn knock_install(').includes('guarded(&lan, &courier.breaker(), knock(&address)).await'), 'a knock goes with the Courier breaker or the LAN gate off');
+  const app = read(APP);
+  assert.ok(app.includes('<button type="button" :disabled="installBusy || !installsReady || !canKnock(installDraft)" @click="knockInstall">Check the door</button>'), 'the Installs pane has lost Check the door, or offers it with the breaker or the LAN gate off');
+  assert.ok(app.includes('invoke("knock_install", { address: installDraft.value.address.trim() })'), 'the page no longer knocks through Rust');
+  assert.ok(app.includes(`<p v-if="installKnock" class="small" :role="installKnock.open ? 'status' : 'alert'">{{ installKnock.words }}</p>`), 'the pane no longer says what the knock found');
+  const security = flat(read('SECURITY.md'));
+  assert.ok(security.includes('opens one connection to the address you typed and closes it with nothing sent'), 'SECURITY.md no longer says what Check the door sends');
+  const readme = read('apps/desktop/README.md');
+  const section = flat(readme.slice(readme.indexOf('## Installs'), readme.indexOf('## Rules')));
+  assert.ok(section.includes('Check the door**, beside Pair, says whether this computer can reach the other\'s door'), 'the desktop README no longer says what Check the door does');
+  assert.ok(section.includes('The check opens one connection and sends nothing.'), 'the desktop README no longer says the check sends nothing');
+  // Copilot, on #84: a refusal "can also mean the other app is not running
+  // or the entered port has no listener", so a closed door names all three.
+  assert.ok(body(installs, 'fn knocked(').includes('nothing listens at port {}. Check that Rusty Business™ is open on that computer, that its LAN gate and courier breaker are on, and that the port is right.'), 'a closed door no longer names the app, the two switches, and the port');
+  assert.ok(section.includes('Rusty Business™ is not open on the other computer, its LAN gate or Courier breaker is off, or the port is wrong.'), 'the desktop README no longer gives every cause of a closed door');
 });
 
 test('SECURITY.md and the desktop README say what the handshake does', () => {

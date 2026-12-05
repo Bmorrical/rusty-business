@@ -5,6 +5,10 @@
 // "anything bubbled back ... goes to rb to rb back to me". Then, 2026-11-27:
 // "The handshake".
 //
+// Brad, 2026-12-04, with the app open on two computers: "they both have lan
+// gate open", and "can they talk?". Check the door answers it before any
+// pairing.
+//
 // Rust pairs, signs every request, and shows an answer only once it proves
 // it came from the install paired (installs.rs and handshake.rs). This file
 // only words it, and offers the models while they can be asked.
@@ -49,4 +53,9 @@ export function troubleOf(found, id) {
 /** True when the pairing form can be sent. */
 export function canPair(draft) {
   return Boolean(draft?.address?.trim()) && /^\d{6}$/.test(String(draft?.code ?? "").replace(/\s/g, "")) && Boolean(draft?.name?.trim());
+}
+
+/** True when there is an address whose door can be checked. */
+export function canKnock(draft) {
+  return Boolean(draft?.address?.trim());
 }
