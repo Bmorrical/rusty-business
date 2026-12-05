@@ -194,6 +194,18 @@ test('every download is over HTTPS and kept only when its checksum is the pinned
   assert.match(SCRIPT, /^check\(\) \{\n\s+\[ "\$\(shasum -a 256 "\$2" \| cut -c1-64\)" = "\$1" \]\n\}$/m);
 });
 
+// Brad, 2026-12-05, asked whether to build the fix for the 30 advisories
+// GitHub listed against the engine's filelock 4.2.4: "Yes, build it". Every
+// one of them is fixed by 4.3.0, so the engine carries no older filelock
+// again, whatever the next pinning or a merge does to the list.
+test("the engine's filelock is 4.3.0 or newer, the first with the fixes", () => {
+  const found = /^filelock==(\d+)\.(\d+)\.(\d+) \\$/m.exec(PINS);
+  assert.ok(found, 'filelock is not pinned to a plain version');
+  const [major, minor] = found.slice(1).map(Number);
+  assert.ok(major > 4 || (major === 4 && minor >= 3), `filelock ${found.slice(1).join('.')} is older than 4.3.0`);
+  assert.equal(PINS.match(/^filelock==/gm).length, 1, 'filelock is pinned twice');
+});
+
 test("the engine's packages are wheels for the oldest macOS, each pinned by its hash", () => {
   assert.equal(PINS_IN.trim(), 'mlx-lm==0.32.2');
   const pins = [...PINS.matchAll(/^([a-z0-9][a-z0-9._-]*)==(\S+) \\\n((?:\s+--hash=sha256:\S+(?: \\)?\n)+)/gim)];

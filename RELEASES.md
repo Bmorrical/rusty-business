@@ -19,6 +19,7 @@ No version went out as 0.1.0, 0.4.0, or 0.8.2.
 **Fixed**
 
 - **A second release run stops at once.** The Release run now asks first whether its version is already out, and stops there, in its first seconds. Before, a second run for a version that was out passed every test and built all three apps again before its last step said so. Nothing was published twice either way: a release that is out is never changed.
+- **A newer file lock in the Mac app's engine.** The engine's `filelock` library moves from 4.2.4 to 4.3.2, which clears the 30 advisories GitHub lists against the older one, 5 moderate and 25 low. Nothing else in the engine changed.
 
 ## 0.8.9
 
