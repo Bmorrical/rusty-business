@@ -455,8 +455,9 @@ install, and then to you. The other install answers with its own models.
    select **Pair**.
 
 **Check the door**, beside Pair, says whether this computer can reach the
-other's door, from the address alone. A door that is closed means the LAN
-gate or the Courier breaker is off on the other computer. One that does not
+other's door, from the address alone. A door that is closed means nothing
+listens at that port: Rusty Business™ is not open on the other computer, its
+LAN gate or Courier breaker is off, or the port is wrong. One that does not
 answer means the address is wrong, or the other computer's firewall turns
 this one away: on Windows, allow Rusty Business™ on private networks when
 Windows asks, the first time the door opens. The check opens one connection

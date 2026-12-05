@@ -554,10 +554,13 @@ fn knocked(address: SocketAddr, tried: Option<std::io::Result<()>>) -> Knocked {
             true,
             format!("{address} answered: its door is open. Pair with the code its window shows."),
         ),
+        // Copilot, on #84: a refusal "can also mean the other app is not
+        // running or the entered port has no listener".
         Some(Err(error)) if error.kind() == ErrorKind::ConnectionRefused => (
             false,
             format!(
-                "{address} is there, and its door is closed. On that computer, turn on the LAN gate and the courier breaker."
+                "{address} is there, and its door is closed: nothing listens at port {}. Check that Rusty Business™ is open on that computer, that its LAN gate and courier breaker are on, and that the port is right.",
+                address.port()
             ),
         ),
         _ => (
@@ -1752,7 +1755,8 @@ mod tests {
             assert_eq!(
                 found.words,
                 format!(
-                    "{address} is there, and its door is closed. On that computer, turn on the LAN gate and the courier breaker."
+                    "{address} is there, and its door is closed: nothing listens at port {}. Check that Rusty Business™ is open on that computer, that its LAN gate and courier breaker are on, and that the port is right.",
+                    address.port()
                 )
             );
             fs::remove_dir_all(&place).ok();

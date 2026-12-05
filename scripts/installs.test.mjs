@@ -186,6 +186,10 @@ test('Check the door knocks with nothing sent, only behind the breaker and the L
   const section = flat(readme.slice(readme.indexOf('## Installs'), readme.indexOf('## Rules')));
   assert.ok(section.includes('Check the door**, beside Pair, says whether this computer can reach the other\'s door'), 'the desktop README no longer says what Check the door does');
   assert.ok(section.includes('The check opens one connection and sends nothing.'), 'the desktop README no longer says the check sends nothing');
+  // Copilot, on #84: a refusal "can also mean the other app is not running
+  // or the entered port has no listener", so a closed door names all three.
+  assert.ok(body(installs, 'fn knocked(').includes('nothing listens at port {}. Check that Rusty Business™ is open on that computer, that its LAN gate and courier breaker are on, and that the port is right.'), 'a closed door no longer names the app, the two switches, and the port');
+  assert.ok(section.includes('Rusty Business™ is not open on the other computer, its LAN gate or Courier breaker is off, or the port is wrong.'), 'the desktop README no longer gives every cause of a closed door');
 });
 
 test('SECURITY.md and the desktop README say what the handshake does', () => {
